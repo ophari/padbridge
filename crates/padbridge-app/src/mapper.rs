@@ -11,7 +11,9 @@ use padbridge_core::state::{DeviceInfo, DeviceStatus, RawInputState};
 use padbridge_ffi::{SharedXInputMemory, current_process_id, tick_count_ms};
 use padbridge_input::{DirectInputManager, PollRate};
 use padbridge_xinput::XInputGamepad;
-use padbridge_xinput::shm::{HEARTBEAT_STALE_MS, SHARED_MEMORY_NAME, SHARED_SLOT_COUNT};
+use padbridge_xinput::shm::{
+    HEARTBEAT_STALE_MS, SHARED_MEMORY_NAME, SHARED_SLOT_COUNT, SharedMemoryLayout,
+};
 
 #[allow(dead_code)]
 #[derive(Clone, Debug, Default)]
@@ -227,11 +229,16 @@ pub fn request_stop_external() -> Result<bool, String> {
     Ok(active)
 }
 
-fn resolve_slot_profile(
+pub(crate) struct ResolvedProfile {
+    pub profile: MappingProfile,
+    pub path: Option<PathBuf>,
+}
+
+pub(crate) fn resolve_profile_for_device(
     profiles_dir: &Path,
     dev: &DeviceInfo,
     override_profile: Option<&MappingProfile>,
-) -> MappingProfile {
+) -> ResolvedProfile {
     if let Some(ovr) = override_profile {
         let same_guid = !dev.guid.is_empty()
             && !ovr.device_guid.is_empty()
@@ -240,15 +247,24 @@ fn resolve_slot_profile(
         let generic_unscoped =
             ovr.device_vid == 0 && ovr.device_pid == 0 && ovr.device_guid.is_empty();
         if same_guid || same_vid_pid || generic_unscoped {
-            return ovr.clone();
+            return ResolvedProfile {
+                profile: ovr.clone(),
+                path: None,
+            };
         }
     }
 
-    if let Some((_, loaded)) = find_matching_profile(profiles_dir, dev) {
-        return loaded;
+    if let Some((path, loaded)) = find_matching_profile(profiles_dir, dev) {
+        return ResolvedProfile {
+            profile: loaded,
+            path: Some(path),
+        };
     }
 
-    MappingProfile::for_device(dev)
+    ResolvedProfile {
+        profile: MappingProfile::for_device(dev),
+        path: None,
+    }
 }
 
 fn assign_devices_to_slots(
@@ -290,6 +306,208 @@ fn assign_devices_to_slots(
     assignments
 }
 
+struct MapperLoopState {
+    slot_guids: [Option<String>; SHARED_SLOT_COUNT],
+    last_rumble_seq: [u32; SHARED_SLOT_COUNT],
+    last_refresh: Instant,
+    cached_devices: Vec<DeviceInfo>,
+    cached_assignments: [Option<usize>; SHARED_SLOT_COUNT],
+    last_override: Option<MappingProfile>,
+    cached_profiles: Vec<MappingProfile>,
+}
+
+struct LoopCommands {
+    poll_rate: PollRate,
+    override_profile: Option<MappingProfile>,
+    force_refresh: bool,
+    cal_req: Option<CalibrateRequest>,
+}
+
+struct PollBatchOutput {
+    active_slots: usize,
+    next_slots: [MapperSlotTelemetry; SHARED_SLOT_COUNT],
+    latest_raws: Vec<RawInputState>,
+    new_event: Option<String>,
+}
+
+fn take_loop_commands(shared: &Mutex<SharedMapperState>) -> Option<LoopCommands> {
+    let mut guard = shared.lock().ok()?;
+    let force_refresh = guard.force_refresh;
+    guard.force_refresh = false;
+    let cal_req = guard.calibrate_req.take();
+    Some(LoopCommands {
+        poll_rate: guard.poll_rate,
+        override_profile: guard.override_profile.clone(),
+        force_refresh,
+        cal_req,
+    })
+}
+
+fn handle_calibration_request(
+    mgr: &mut DirectInputManager,
+    cal_req: CalibrateRequest,
+    override_profile: &mut Option<MappingProfile>,
+) {
+    let (dev_idx, reply_tx) = cal_req;
+    let _ = mgr.poll_device(dev_idx, None);
+    let res = if mgr.calibrate_center(dev_idx) {
+        let cal = mgr.calibration(dev_idx);
+        if let (Some(c), Some(ovr)) = (cal, override_profile.as_mut()) {
+            ovr.calibration = c;
+        }
+        cal
+    } else {
+        None
+    };
+    let _ = reply_tx.send(res);
+}
+
+fn rebuild_cached_profiles(
+    mgr: &mut DirectInputManager,
+    profiles_dir: &Path,
+    state: &mut MapperLoopState,
+    override_profile: Option<&MappingProfile>,
+) {
+    state.cached_profiles = state
+        .cached_devices
+        .iter()
+        .map(|d| resolve_profile_for_device(profiles_dir, d, override_profile).profile)
+        .collect();
+    for (dev_idx, prof) in state.cached_profiles.iter().enumerate() {
+        mgr.set_calibration(dev_idx, prof.calibration);
+    }
+    state.last_override = override_profile.cloned();
+}
+
+fn poll_connected_devices(
+    mgr: &mut DirectInputManager,
+    devices: &[DeviceInfo],
+) -> Vec<RawInputState> {
+    let mut latest_raws = vec![RawInputState::default(); devices.len()];
+    for (dev_idx, dev) in devices.iter().enumerate() {
+        if dev.status == DeviceStatus::Connected {
+            latest_raws[dev_idx] = mgr.poll_device(dev_idx, None);
+        }
+    }
+    latest_raws
+}
+
+fn publish_slot_and_rumble(
+    mgr: &mut DirectInputManager,
+    layout: &SharedMemoryLayout,
+    state: &mut MapperLoopState,
+    latest_raws: &[RawInputState],
+    slot_idx: usize,
+    now_ms: u64,
+) -> (MapperSlotTelemetry, bool, Option<String>) {
+    let mut slot_tel = MapperSlotTelemetry {
+        slot_index: slot_idx,
+        ..Default::default()
+    };
+    let proxy_hb = layout.proxy_heartbeat_ms(slot_idx);
+    slot_tel.proxy_active = proxy_hb != 0 && now_ms.saturating_sub(proxy_hb) <= HEARTBEAT_STALE_MS;
+
+    let mut is_active = false;
+    if let Some(dev_idx) = state.cached_assignments[slot_idx]
+        && let Some(dev) = state.cached_devices.get(dev_idx)
+        && dev.status == DeviceStatus::Connected
+        && let Some(profile) = state.cached_profiles.get(dev_idx)
+    {
+        let mapped = map_input(&latest_raws[dev_idx], profile);
+        let pkt = layout.write_slot_state(
+            slot_idx,
+            true,
+            dev.supports_ff,
+            XInputGamepad::from(&mapped),
+            now_ms,
+        );
+        is_active = true;
+        slot_tel.device_name = dev.name.clone();
+        slot_tel.connected = true;
+        slot_tel.packet_number = pkt;
+    } else {
+        layout.write_slot_state(slot_idx, false, false, XInputGamepad::default(), now_ms);
+    }
+
+    let rumble = layout.read_rumble(slot_idx);
+    slot_tel.rumble_left = rumble.left;
+    slot_tel.rumble_right = rumble.right;
+    let mut event = None;
+    if rumble.seq != state.last_rumble_seq[slot_idx] {
+        state.last_rumble_seq[slot_idx] = rumble.seq;
+        let ff_dispatched = state.cached_assignments[slot_idx]
+            .is_some_and(|dev_idx| mgr.set_rumble(dev_idx, rumble.left, rumble.right));
+        event = Some(format!(
+            "Slot {} rumble L:{} R:{} ({})",
+            slot_idx + 1,
+            rumble.left,
+            rumble.right,
+            if ff_dispatched {
+                "FF dispatched"
+            } else {
+                "no FF hardware"
+            }
+        ));
+    }
+
+    (slot_tel, is_active, event)
+}
+
+fn poll_and_publish_slots(
+    mgr: &mut DirectInputManager,
+    layout: &SharedMemoryLayout,
+    state: &mut MapperLoopState,
+    now_ms: u64,
+) -> PollBatchOutput {
+    let latest_raws = poll_connected_devices(mgr, &state.cached_devices);
+    let mut active_slots = 0usize;
+    let mut new_event = None;
+    let mut next_slots: [MapperSlotTelemetry; SHARED_SLOT_COUNT] =
+        std::array::from_fn(|idx| MapperSlotTelemetry {
+            slot_index: idx,
+            ..Default::default()
+        });
+
+    for (slot_idx, slot_out) in next_slots.iter_mut().enumerate() {
+        let (slot_tel, is_active, event) =
+            publish_slot_and_rumble(mgr, layout, state, &latest_raws, slot_idx, now_ms);
+        if is_active {
+            active_slots += 1;
+        }
+        if event.is_some() {
+            new_event = event;
+        }
+        *slot_out = slot_tel;
+    }
+
+    layout.touch_heartbeat(now_ms);
+    PollBatchOutput {
+        active_slots,
+        next_slots,
+        latest_raws,
+        new_event,
+    }
+}
+
+fn sync_shared_telemetry(
+    shared: &Mutex<SharedMapperState>,
+    poll_rate: PollRate,
+    devices: &[DeviceInfo],
+    batch: PollBatchOutput,
+) {
+    if let Ok(mut guard) = shared.lock() {
+        guard.telemetry.running = true;
+        guard.telemetry.poll_hz = poll_rate.hz();
+        guard.telemetry.active_slots = batch.active_slots;
+        guard.telemetry.slots = batch.next_slots;
+        guard.devices = devices.to_vec();
+        guard.raw_states = batch.latest_raws;
+        if let Some(ev) = batch.new_event {
+            guard.telemetry.last_event = ev;
+        }
+    }
+}
+
 fn run_mapper_loop(
     shm_name: String,
     profiles_dir: PathBuf,
@@ -316,158 +534,54 @@ fn run_mapper_loop(
     }
     shm.layout()
         .init_mapper(current_process_id(), tick_count_ms());
-
     let _ = ready_tx.send(Ok(()));
 
     let mut slot_guids: [Option<String>; SHARED_SLOT_COUNT] = [None, None, None, None];
-    let mut last_rumble_seq = [0_u32; SHARED_SLOT_COUNT];
-    let mut last_refresh = Instant::now();
-    let mut cached_devices = initial_devices;
-    let mut cached_assignments = assign_devices_to_slots(&cached_devices, &mut slot_guids);
-    let mut last_override: Option<MappingProfile> = None;
-    let mut cached_profiles: Vec<MappingProfile> = cached_devices
+    let cached_assignments = assign_devices_to_slots(&initial_devices, &mut slot_guids);
+    let cached_profiles = initial_devices
         .iter()
-        .map(|d| resolve_slot_profile(&profiles_dir, d, None))
+        .map(|d| resolve_profile_for_device(&profiles_dir, d, None).profile)
         .collect();
+    let mut state = MapperLoopState {
+        slot_guids,
+        last_rumble_seq: [0_u32; SHARED_SLOT_COUNT],
+        last_refresh: Instant::now(),
+        cached_devices: initial_devices,
+        cached_assignments,
+        last_override: None,
+        cached_profiles,
+    };
 
     while !stop_flag.load(Ordering::Acquire) && shm.layout().is_mapper_enabled() {
-        let (poll_rate, mut override_profile, force_refresh, cal_req) = match shared.lock() {
-            Ok(mut guard) => {
-                let fr = guard.force_refresh;
-                guard.force_refresh = false;
-                let cr = guard.calibrate_req.take();
-                (guard.poll_rate, guard.override_profile.clone(), fr, cr)
-            }
-            Err(_) => break,
+        let Some(mut cmds) = take_loop_commands(&shared) else {
+            break;
         };
 
-        let mut recompute_profiles = override_profile != last_override;
-        if force_refresh || last_refresh.elapsed() >= Duration::from_secs(2) {
+        let mut recompute_profiles = cmds.override_profile != state.last_override;
+        if cmds.force_refresh || state.last_refresh.elapsed() >= Duration::from_secs(2) {
             let _ = mgr.refresh_devices(None);
-            cached_devices = mgr.devices();
-            cached_assignments = assign_devices_to_slots(&cached_devices, &mut slot_guids);
-            last_refresh = Instant::now();
+            state.cached_devices = mgr.devices();
+            state.cached_assignments =
+                assign_devices_to_slots(&state.cached_devices, &mut state.slot_guids);
+            state.last_refresh = Instant::now();
             recompute_profiles = true;
         }
-
-        if let Some((dev_idx, reply_tx)) = cal_req {
-            let _ = mgr.poll_device(dev_idx, None);
-            let res = if mgr.calibrate_center(dev_idx) {
-                let cal = mgr.calibration(dev_idx);
-                if let (Some(c), Some(ovr)) = (cal, override_profile.as_mut()) {
-                    ovr.calibration = c;
-                }
-                cal
-            } else {
-                None
-            };
+        if let Some(cal_req) = cmds.cal_req {
+            handle_calibration_request(&mut mgr, cal_req, &mut cmds.override_profile);
             recompute_profiles = true;
-            let _ = reply_tx.send(res);
         }
-
         if recompute_profiles {
-            cached_profiles = cached_devices
-                .iter()
-                .map(|d| resolve_slot_profile(&profiles_dir, d, override_profile.as_ref()))
-                .collect();
-            for (dev_idx, prof) in cached_profiles.iter().enumerate() {
-                mgr.set_calibration(dev_idx, prof.calibration);
-            }
-            last_override = override_profile.clone();
+            rebuild_cached_profiles(
+                &mut mgr,
+                &profiles_dir,
+                &mut state,
+                cmds.override_profile.as_ref(),
+            );
         }
 
-        let now_ms = tick_count_ms();
-        let mut active_slots = 0usize;
-        let mut next_slots: [MapperSlotTelemetry; SHARED_SLOT_COUNT] =
-            std::array::from_fn(|idx| MapperSlotTelemetry {
-                slot_index: idx,
-                ..Default::default()
-            });
-        let mut new_event: Option<String> = None;
-        let mut latest_raws = vec![RawInputState::default(); cached_devices.len()];
-
-        for (dev_idx, dev) in cached_devices.iter().enumerate() {
-            if dev.status == DeviceStatus::Connected {
-                latest_raws[dev_idx] = mgr.poll_device(dev_idx, None);
-            }
-        }
-
-        for slot_idx in 0..SHARED_SLOT_COUNT {
-            let mut slot_tel = MapperSlotTelemetry {
-                slot_index: slot_idx,
-                ..Default::default()
-            };
-            let proxy_hb = shm.layout().proxy_heartbeat_ms(slot_idx);
-            slot_tel.proxy_active =
-                proxy_hb != 0 && now_ms.saturating_sub(proxy_hb) <= HEARTBEAT_STALE_MS;
-
-            if let Some(dev_idx) = cached_assignments[slot_idx]
-                && let Some(dev) = cached_devices.get(dev_idx)
-                && dev.status == DeviceStatus::Connected
-                && let Some(profile) = cached_profiles.get(dev_idx)
-            {
-                let raw = &latest_raws[dev_idx];
-                let mapped = map_input(raw, profile);
-                let xi = XInputGamepad::from(&mapped);
-                let pkt =
-                    shm.layout()
-                        .write_slot_state(slot_idx, true, dev.supports_ff, xi, now_ms);
-
-                active_slots += 1;
-                slot_tel.device_name = dev.name.clone();
-                slot_tel.connected = true;
-                slot_tel.packet_number = pkt;
-            } else {
-                shm.layout().write_slot_state(
-                    slot_idx,
-                    false,
-                    false,
-                    XInputGamepad::default(),
-                    now_ms,
-                );
-            }
-
-            let rumble = shm.layout().read_rumble(slot_idx);
-            slot_tel.rumble_left = rumble.left;
-            slot_tel.rumble_right = rumble.right;
-            if rumble.seq != last_rumble_seq[slot_idx] {
-                last_rumble_seq[slot_idx] = rumble.seq;
-                let ff_dispatched = if let Some(dev_idx) = cached_assignments[slot_idx] {
-                    mgr.set_rumble(dev_idx, rumble.left, rumble.right)
-                } else {
-                    false
-                };
-                new_event = Some(format!(
-                    "Slot {} rumble L:{} R:{} ({})",
-                    slot_idx + 1,
-                    rumble.left,
-                    rumble.right,
-                    if ff_dispatched {
-                        "FF dispatched"
-                    } else {
-                        "no FF hardware"
-                    }
-                ));
-            }
-
-            next_slots[slot_idx] = slot_tel;
-        }
-
-        shm.layout().touch_heartbeat(now_ms);
-
-        if let Ok(mut guard) = shared.lock() {
-            guard.telemetry.running = true;
-            guard.telemetry.poll_hz = poll_rate.hz();
-            guard.telemetry.active_slots = active_slots;
-            guard.telemetry.slots = next_slots;
-            guard.devices = cached_devices.clone();
-            guard.raw_states = latest_raws;
-            if let Some(ev) = new_event {
-                guard.telemetry.last_event = ev;
-            }
-        }
-
-        thread::sleep(poll_rate.interval());
+        let batch = poll_and_publish_slots(&mut mgr, shm.layout(), &mut state, tick_count_ms());
+        sync_shared_telemetry(&shared, cmds.poll_rate, &state.cached_devices, batch);
+        thread::sleep(cmds.poll_rate.interval());
     }
 
     shm.layout().stop_mapper();
