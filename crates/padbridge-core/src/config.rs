@@ -1,38 +1,14 @@
 use std::collections::BTreeMap;
-use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::calibration::{AxisCalibration, DeviceCalibration};
+pub use crate::ini::ConfigError;
+use crate::ini::{IniEvent, parse_ini, parse_schema_version};
 use crate::mapping::{MappingProfile, PhysicalSource, StickConfig};
 use crate::state::{DeviceInfo, RawAxisId, XboxButton};
 
 pub const CURRENT_SCHEMA_VERSION: u32 = 1;
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ConfigError {
-    pub file: String,
-    pub line: usize,
-    pub message: String,
-}
-
-impl ConfigError {
-    pub fn new(file: impl Into<String>, line: usize, message: impl Into<String>) -> Self {
-        Self {
-            file: file.into(),
-            line,
-            message: message.into(),
-        }
-    }
-}
-
-impl fmt::Display for ConfigError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}:{}: {}", self.file, self.line, self.message)
-    }
-}
-
-impl std::error::Error for ConfigError {}
 
 #[derive(Copy, Clone, PartialEq, Eq)]
 enum Section {
@@ -48,8 +24,6 @@ enum Section {
 }
 
 pub fn parse_profile_str(file_name: &str, text: &str) -> Result<MappingProfile, ConfigError> {
-    let clean = text.strip_prefix('\u{FEFF}').unwrap_or(text);
-
     let mut section = Section::Root;
     let mut schema_seen: Option<u32> = None;
 
@@ -75,38 +49,21 @@ pub fn parse_profile_str(file_name: &str, text: &str) -> Result<MappingProfile, 
     let mut calibration = DeviceCalibration::default();
     let mut cal_partials: [PartialCalibration; 8] = [PartialCalibration::default(); 8];
 
-    for (idx, raw_line) in clean.lines().enumerate() {
-        let line_no = idx + 1;
-        let line = raw_line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-
-        if line.starts_with('[') && line.ends_with(']') {
-            if schema_seen.is_none() {
-                return Err(ConfigError::new(
-                    file_name,
-                    line_no,
-                    "Missing mandatory 'schema = 1' before first section",
-                ));
+    for event in parse_ini(file_name, text) {
+        let (line_no, key, val) = match event? {
+            IniEvent::Section { line, name } => {
+                if schema_seen.is_none() {
+                    return Err(ConfigError::new(
+                        file_name,
+                        line,
+                        "Missing mandatory 'schema = 1' before first section",
+                    ));
+                }
+                section = parse_section(file_name, line, name)?;
+                continue;
             }
-            let sec_name = &line[1..line.len() - 1];
-            section = parse_section(file_name, line_no, sec_name)?;
-            continue;
-        }
-
-        let Some((raw_k, raw_v)) = line.split_once('=') else {
-            return Err(ConfigError::new(
-                file_name,
-                line_no,
-                "Expected 'key = value' or '[section]'",
-            ));
+            IniEvent::KeyValue { line, key, value } => (line, key, value),
         };
-        let key = raw_k.trim();
-        let val = raw_v.trim();
-        if key.is_empty() {
-            return Err(ConfigError::new(file_name, line_no, "Empty key name"));
-        }
 
         match section {
             Section::Root => {
@@ -117,22 +74,7 @@ pub fn parse_profile_str(file_name: &str, text: &str) -> Result<MappingProfile, 
                         format!("Unexpected root key '{key}'; expected 'schema'"),
                     ));
                 }
-                let ver = val.parse::<u32>().map_err(|_| {
-                    ConfigError::new(
-                        file_name,
-                        line_no,
-                        format!("Invalid schema version '{val}'"),
-                    )
-                })?;
-                if ver == 0 || ver > CURRENT_SCHEMA_VERSION {
-                    return Err(ConfigError::new(
-                        file_name,
-                        line_no,
-                        format!(
-                            "Unsupported schema version {ver}; supported version is {CURRENT_SCHEMA_VERSION}"
-                        ),
-                    ));
-                }
+                let ver = parse_schema_version(file_name, line_no, val, CURRENT_SCHEMA_VERSION)?;
                 schema_seen = Some(ver);
             }
             Section::Device => match key {

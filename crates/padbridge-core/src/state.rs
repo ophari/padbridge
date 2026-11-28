@@ -1,78 +1,77 @@
+#[repr(u8)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum RawAxisId {
-    X,
-    Y,
-    Z,
-    Rx,
-    Ry,
-    Rz,
-    Slider0,
-    Slider1,
+    X = 0,
+    Y = 1,
+    Z = 2,
+    Rx = 3,
+    Ry = 4,
+    Rz = 5,
+    Slider0 = 6,
+    Slider1 = 7,
 }
 
+struct AxisSpec {
+    id: RawAxisId,
+    label: &'static str,
+    config_name: &'static str,
+}
+
+const fn axis_spec(id: RawAxisId, label: &'static str, config_name: &'static str) -> AxisSpec {
+    AxisSpec {
+        id,
+        label,
+        config_name,
+    }
+}
+
+const RAW_AXIS_TABLE: [AxisSpec; 8] = [
+    axis_spec(RawAxisId::X, "X", "x"),
+    axis_spec(RawAxisId::Y, "Y", "y"),
+    axis_spec(RawAxisId::Z, "Z", "z"),
+    axis_spec(RawAxisId::Rx, "Rx", "rx"),
+    axis_spec(RawAxisId::Ry, "Ry", "ry"),
+    axis_spec(RawAxisId::Rz, "Rz", "rz"),
+    axis_spec(RawAxisId::Slider0, "Slider0", "slider0"),
+    axis_spec(RawAxisId::Slider1, "Slider1", "slider1"),
+];
+
+const _: () = {
+    let mut i = 0;
+    while i < RAW_AXIS_TABLE.len() {
+        assert!(RAW_AXIS_TABLE[i].id as usize == i);
+        i += 1;
+    }
+};
+
 impl RawAxisId {
-    pub const ALL: [RawAxisId; 8] = [
-        RawAxisId::X,
-        RawAxisId::Y,
-        RawAxisId::Z,
-        RawAxisId::Rx,
-        RawAxisId::Ry,
-        RawAxisId::Rz,
-        RawAxisId::Slider0,
-        RawAxisId::Slider1,
-    ];
+    pub const ALL: [RawAxisId; 8] = {
+        let mut out = [RawAxisId::X; 8];
+        let mut i = 0;
+        while i < RAW_AXIS_TABLE.len() {
+            out[i] = RAW_AXIS_TABLE[i].id;
+            i += 1;
+        }
+        out
+    };
 
     pub const fn index(self) -> usize {
-        match self {
-            RawAxisId::X => 0,
-            RawAxisId::Y => 1,
-            RawAxisId::Z => 2,
-            RawAxisId::Rx => 3,
-            RawAxisId::Ry => 4,
-            RawAxisId::Rz => 5,
-            RawAxisId::Slider0 => 6,
-            RawAxisId::Slider1 => 7,
-        }
+        self as usize
     }
 
     pub const fn label(self) -> &'static str {
-        match self {
-            RawAxisId::X => "X",
-            RawAxisId::Y => "Y",
-            RawAxisId::Z => "Z",
-            RawAxisId::Rx => "Rx",
-            RawAxisId::Ry => "Ry",
-            RawAxisId::Rz => "Rz",
-            RawAxisId::Slider0 => "Slider0",
-            RawAxisId::Slider1 => "Slider1",
-        }
+        RAW_AXIS_TABLE[self as usize].label
     }
 
     pub const fn to_config_name(self) -> &'static str {
-        match self {
-            RawAxisId::X => "x",
-            RawAxisId::Y => "y",
-            RawAxisId::Z => "z",
-            RawAxisId::Rx => "rx",
-            RawAxisId::Ry => "ry",
-            RawAxisId::Rz => "rz",
-            RawAxisId::Slider0 => "slider0",
-            RawAxisId::Slider1 => "slider1",
-        }
+        RAW_AXIS_TABLE[self as usize].config_name
     }
 
     pub fn from_config_name(name: &str) -> Option<Self> {
-        match name {
-            "x" => Some(RawAxisId::X),
-            "y" => Some(RawAxisId::Y),
-            "z" => Some(RawAxisId::Z),
-            "rx" => Some(RawAxisId::Rx),
-            "ry" => Some(RawAxisId::Ry),
-            "rz" => Some(RawAxisId::Rz),
-            "slider0" => Some(RawAxisId::Slider0),
-            "slider1" => Some(RawAxisId::Slider1),
-            _ => None,
-        }
+        RAW_AXIS_TABLE
+            .iter()
+            .find(|spec| spec.config_name == name)
+            .map(|spec| spec.id)
     }
 }
 
@@ -122,26 +121,94 @@ pub struct DeviceInfo {
     pub status: DeviceStatus,
 }
 
+#[repr(u8)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum XboxButton {
-    DpadUp,
-    DpadDown,
-    DpadLeft,
-    DpadRight,
-    Start,
-    Back,
-    LeftThumb,
-    RightThumb,
-    LeftShoulder,
-    RightShoulder,
-    Guide,
-    A,
-    B,
-    X,
-    Y,
+    DpadUp = 0,
+    DpadDown = 1,
+    DpadLeft = 2,
+    DpadRight = 3,
+    Start = 4,
+    Back = 5,
+    LeftThumb = 6,
+    RightThumb = 7,
+    LeftShoulder = 8,
+    RightShoulder = 9,
+    Guide = 10,
+    A = 11,
+    B = 12,
+    X = 13,
+    Y = 14,
 }
 
+struct XboxButtonSpec {
+    button: XboxButton,
+    bitmask: u16,
+    label: &'static str,
+    config_key: &'static str,
+}
+
+const fn btn_spec(
+    button: XboxButton,
+    bitmask: u16,
+    label: &'static str,
+    config_key: &'static str,
+) -> XboxButtonSpec {
+    XboxButtonSpec {
+        button,
+        bitmask,
+        label,
+        config_key,
+    }
+}
+
+const XBOX_BUTTON_TABLE: [XboxButtonSpec; 15] = [
+    btn_spec(XboxButton::DpadUp, 0x0001, "D-Pad Up", "dpad_up"),
+    btn_spec(XboxButton::DpadDown, 0x0002, "D-Pad Down", "dpad_down"),
+    btn_spec(XboxButton::DpadLeft, 0x0004, "D-Pad Left", "dpad_left"),
+    btn_spec(XboxButton::DpadRight, 0x0008, "D-Pad Right", "dpad_right"),
+    btn_spec(XboxButton::Start, 0x0010, "Start", "start"),
+    btn_spec(XboxButton::Back, 0x0020, "Back", "back"),
+    btn_spec(
+        XboxButton::LeftThumb,
+        0x0040,
+        "L3 (Left Stick)",
+        "left_thumb",
+    ),
+    btn_spec(
+        XboxButton::RightThumb,
+        0x0080,
+        "R3 (Right Stick)",
+        "right_thumb",
+    ),
+    btn_spec(XboxButton::LeftShoulder, 0x0100, "LB", "left_shoulder"),
+    btn_spec(XboxButton::RightShoulder, 0x0200, "RB", "right_shoulder"),
+    btn_spec(XboxButton::Guide, 0x0400, "Guide", "guide"),
+    btn_spec(XboxButton::A, 0x1000, "A", "a"),
+    btn_spec(XboxButton::B, 0x2000, "B", "b"),
+    btn_spec(XboxButton::X, 0x4000, "X", "x"),
+    btn_spec(XboxButton::Y, 0x8000, "Y", "y"),
+];
+
+const _: () = {
+    let mut i = 0;
+    while i < XBOX_BUTTON_TABLE.len() {
+        assert!(XBOX_BUTTON_TABLE[i].button as usize == i);
+        i += 1;
+    }
+};
+
 impl XboxButton {
+    pub const ALL: [XboxButton; 15] = {
+        let mut out = [XboxButton::DpadUp; 15];
+        let mut i = 0;
+        while i < XBOX_BUTTON_TABLE.len() {
+            out[i] = XBOX_BUTTON_TABLE[i].button;
+            i += 1;
+        }
+        out
+    };
+
     pub const ALL_MAPPABLE: [XboxButton; 11] = [
         XboxButton::A,
         XboxButton::B,
@@ -157,84 +224,22 @@ impl XboxButton {
     ];
 
     pub const fn bitmask(self) -> u16 {
-        match self {
-            XboxButton::DpadUp => 0x0001,
-            XboxButton::DpadDown => 0x0002,
-            XboxButton::DpadLeft => 0x0004,
-            XboxButton::DpadRight => 0x0008,
-            XboxButton::Start => 0x0010,
-            XboxButton::Back => 0x0020,
-            XboxButton::LeftThumb => 0x0040,
-            XboxButton::RightThumb => 0x0080,
-            XboxButton::LeftShoulder => 0x0100,
-            XboxButton::RightShoulder => 0x0200,
-            XboxButton::Guide => 0x0400,
-            XboxButton::A => 0x1000,
-            XboxButton::B => 0x2000,
-            XboxButton::X => 0x4000,
-            XboxButton::Y => 0x8000,
-        }
+        XBOX_BUTTON_TABLE[self as usize].bitmask
     }
 
     pub const fn label(self) -> &'static str {
-        match self {
-            XboxButton::DpadUp => "D-Pad Up",
-            XboxButton::DpadDown => "D-Pad Down",
-            XboxButton::DpadLeft => "D-Pad Left",
-            XboxButton::DpadRight => "D-Pad Right",
-            XboxButton::Start => "Start",
-            XboxButton::Back => "Back",
-            XboxButton::LeftThumb => "L3 (Left Stick)",
-            XboxButton::RightThumb => "R3 (Right Stick)",
-            XboxButton::LeftShoulder => "LB",
-            XboxButton::RightShoulder => "RB",
-            XboxButton::Guide => "Guide",
-            XboxButton::A => "A",
-            XboxButton::B => "B",
-            XboxButton::X => "X",
-            XboxButton::Y => "Y",
-        }
+        XBOX_BUTTON_TABLE[self as usize].label
     }
 
     pub const fn to_config_key(self) -> &'static str {
-        match self {
-            XboxButton::DpadUp => "dpad_up",
-            XboxButton::DpadDown => "dpad_down",
-            XboxButton::DpadLeft => "dpad_left",
-            XboxButton::DpadRight => "dpad_right",
-            XboxButton::Start => "start",
-            XboxButton::Back => "back",
-            XboxButton::LeftThumb => "left_thumb",
-            XboxButton::RightThumb => "right_thumb",
-            XboxButton::LeftShoulder => "left_shoulder",
-            XboxButton::RightShoulder => "right_shoulder",
-            XboxButton::Guide => "guide",
-            XboxButton::A => "a",
-            XboxButton::B => "b",
-            XboxButton::X => "x",
-            XboxButton::Y => "y",
-        }
+        XBOX_BUTTON_TABLE[self as usize].config_key
     }
 
     pub fn from_config_key(key: &str) -> Option<Self> {
-        match key {
-            "dpad_up" => Some(XboxButton::DpadUp),
-            "dpad_down" => Some(XboxButton::DpadDown),
-            "dpad_left" => Some(XboxButton::DpadLeft),
-            "dpad_right" => Some(XboxButton::DpadRight),
-            "start" => Some(XboxButton::Start),
-            "back" => Some(XboxButton::Back),
-            "left_thumb" => Some(XboxButton::LeftThumb),
-            "right_thumb" => Some(XboxButton::RightThumb),
-            "left_shoulder" => Some(XboxButton::LeftShoulder),
-            "right_shoulder" => Some(XboxButton::RightShoulder),
-            "guide" => Some(XboxButton::Guide),
-            "a" => Some(XboxButton::A),
-            "b" => Some(XboxButton::B),
-            "x" => Some(XboxButton::X),
-            "y" => Some(XboxButton::Y),
-            _ => None,
-        }
+        XBOX_BUTTON_TABLE
+            .iter()
+            .find(|spec| spec.config_key == key)
+            .map(|spec| spec.button)
     }
 }
 
@@ -260,5 +265,35 @@ impl XboxGamepadState {
         } else {
             self.buttons &= !button.bitmask();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn xbox_button_config_key_round_trips_all_variants() {
+        for btn in XboxButton::ALL {
+            let key = btn.to_config_key();
+            assert!(!key.is_empty());
+            assert_eq!(XboxButton::from_config_key(key), Some(btn));
+        }
+        assert_eq!(XboxButton::from_config_key(""), None);
+        assert_eq!(XboxButton::from_config_key("A"), None);
+        assert_eq!(XboxButton::from_config_key("unknown_btn"), None);
+    }
+
+    #[test]
+    fn raw_axis_config_name_round_trips_all_variants() {
+        for (expected_idx, axis) in RawAxisId::ALL.into_iter().enumerate() {
+            assert_eq!(axis.index(), expected_idx);
+            let name = axis.to_config_name();
+            assert!(!name.is_empty());
+            assert_eq!(RawAxisId::from_config_name(name), Some(axis));
+        }
+        assert_eq!(RawAxisId::from_config_name(""), None);
+        assert_eq!(RawAxisId::from_config_name("X"), None);
+        assert_eq!(RawAxisId::from_config_name("slider2"), None);
     }
 }

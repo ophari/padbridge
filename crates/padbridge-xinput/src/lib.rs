@@ -2,22 +2,23 @@
 
 pub mod shm;
 
-use padbridge_core::state::XboxGamepadState;
+use padbridge_core::state::{XboxButton, XboxGamepadState};
 
-pub const XINPUT_GAMEPAD_DPAD_UP: u16 = 0x0001;
-pub const XINPUT_GAMEPAD_DPAD_DOWN: u16 = 0x0002;
-pub const XINPUT_GAMEPAD_DPAD_LEFT: u16 = 0x0004;
-pub const XINPUT_GAMEPAD_DPAD_RIGHT: u16 = 0x0008;
-pub const XINPUT_GAMEPAD_START: u16 = 0x0010;
-pub const XINPUT_GAMEPAD_BACK: u16 = 0x0020;
-pub const XINPUT_GAMEPAD_LEFT_THUMB: u16 = 0x0040;
-pub const XINPUT_GAMEPAD_RIGHT_THUMB: u16 = 0x0080;
-pub const XINPUT_GAMEPAD_LEFT_SHOULDER: u16 = 0x0100;
-pub const XINPUT_GAMEPAD_RIGHT_SHOULDER: u16 = 0x0200;
-pub const XINPUT_GAMEPAD_A: u16 = 0x1000;
-pub const XINPUT_GAMEPAD_B: u16 = 0x2000;
-pub const XINPUT_GAMEPAD_X: u16 = 0x4000;
-pub const XINPUT_GAMEPAD_Y: u16 = 0x8000;
+pub const XINPUT_GAMEPAD_DPAD_UP: u16 = XboxButton::DpadUp.bitmask();
+pub const XINPUT_GAMEPAD_DPAD_DOWN: u16 = XboxButton::DpadDown.bitmask();
+pub const XINPUT_GAMEPAD_DPAD_LEFT: u16 = XboxButton::DpadLeft.bitmask();
+pub const XINPUT_GAMEPAD_DPAD_RIGHT: u16 = XboxButton::DpadRight.bitmask();
+pub const XINPUT_GAMEPAD_START: u16 = XboxButton::Start.bitmask();
+pub const XINPUT_GAMEPAD_BACK: u16 = XboxButton::Back.bitmask();
+pub const XINPUT_GAMEPAD_LEFT_THUMB: u16 = XboxButton::LeftThumb.bitmask();
+pub const XINPUT_GAMEPAD_RIGHT_THUMB: u16 = XboxButton::RightThumb.bitmask();
+pub const XINPUT_GAMEPAD_LEFT_SHOULDER: u16 = XboxButton::LeftShoulder.bitmask();
+pub const XINPUT_GAMEPAD_RIGHT_SHOULDER: u16 = XboxButton::RightShoulder.bitmask();
+pub const XINPUT_GAMEPAD_GUIDE: u16 = XboxButton::Guide.bitmask();
+pub const XINPUT_GAMEPAD_A: u16 = XboxButton::A.bitmask();
+pub const XINPUT_GAMEPAD_B: u16 = XboxButton::B.bitmask();
+pub const XINPUT_GAMEPAD_X: u16 = XboxButton::X.bitmask();
+pub const XINPUT_GAMEPAD_Y: u16 = XboxButton::Y.bitmask();
 
 pub const ERROR_SUCCESS: u32 = 0;
 pub const ERROR_DEVICE_NOT_CONNECTED: u32 = 1167;
@@ -102,5 +103,48 @@ mod tests {
         assert_eq!(size_of::<XInputGamepad>(), 12);
         assert_eq!(size_of::<XInputState>(), 16);
         assert_eq!(size_of::<XInputVibration>(), 4);
+    }
+
+    #[test]
+    fn xinput_constants_match_core_xbox_button_bitmasks() {
+        let pairs = [
+            (XboxButton::DpadUp, XINPUT_GAMEPAD_DPAD_UP, 0x0001),
+            (XboxButton::DpadDown, XINPUT_GAMEPAD_DPAD_DOWN, 0x0002),
+            (XboxButton::DpadLeft, XINPUT_GAMEPAD_DPAD_LEFT, 0x0004),
+            (XboxButton::DpadRight, XINPUT_GAMEPAD_DPAD_RIGHT, 0x0008),
+            (XboxButton::Start, XINPUT_GAMEPAD_START, 0x0010),
+            (XboxButton::Back, XINPUT_GAMEPAD_BACK, 0x0020),
+            (XboxButton::LeftThumb, XINPUT_GAMEPAD_LEFT_THUMB, 0x0040),
+            (XboxButton::RightThumb, XINPUT_GAMEPAD_RIGHT_THUMB, 0x0080),
+            (
+                XboxButton::LeftShoulder,
+                XINPUT_GAMEPAD_LEFT_SHOULDER,
+                0x0100,
+            ),
+            (
+                XboxButton::RightShoulder,
+                XINPUT_GAMEPAD_RIGHT_SHOULDER,
+                0x0200,
+            ),
+            (XboxButton::Guide, XINPUT_GAMEPAD_GUIDE, 0x0400),
+            (XboxButton::A, XINPUT_GAMEPAD_A, 0x1000),
+            (XboxButton::B, XINPUT_GAMEPAD_B, 0x2000),
+            (XboxButton::X, XINPUT_GAMEPAD_X, 0x4000),
+            (XboxButton::Y, XINPUT_GAMEPAD_Y, 0x8000),
+        ];
+
+        assert_eq!(pairs.len(), XboxButton::ALL.len());
+        let mut combined = 0_u16;
+        for (button, xinput_const, expected_abi) in pairs {
+            assert_eq!(button.bitmask(), xinput_const);
+            assert_eq!(xinput_const, expected_abi);
+            assert_eq!(xinput_const.count_ones(), 1);
+            assert_eq!(
+                combined & xinput_const,
+                0,
+                "duplicate bitmask for {button:?}"
+            );
+            combined |= xinput_const;
+        }
     }
 }
