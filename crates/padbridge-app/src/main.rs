@@ -1,10 +1,10 @@
 #![forbid(unsafe_code)]
 
 mod cli;
-mod gui;
 mod installer;
 mod logger;
 mod mapper;
+mod ui;
 
 use std::process::ExitCode;
 
@@ -14,7 +14,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match cli::parse_args(&args) {
         Ok(cli::CliCommand::Gui) => {
-            if let Err(err) = gui::run_gui() {
+            if let Err(err) = ui::run_gui() {
                 eprintln!("padbridge GUI error: {err}");
                 return ExitCode::from(1);
             }

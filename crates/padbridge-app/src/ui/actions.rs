@@ -1,0 +1,461 @@
+use std::collections::HashSet;
+use std::path::PathBuf;
+
+use padbridge_core::config::{
+    find_matching_profile, profile_filename_for_device, save_profile_file,
+};
+use padbridge_core::games_store::load_games_list;
+use padbridge_core::mapping::{MappingProfile, map_input};
+use padbridge_core::state::{DeviceInfo, DeviceStatus};
+use padbridge_ffi::{WindowHandle, copy_text_to_clipboard};
+use padbridge_input::{DirectInputManager, PollRate};
+use padbridge_xinput::XInputGamepad;
+
+use crate::installer::{
+    default_games_list_path, discover_installed_games, sync_profile_to_installed_games,
+};
+use crate::logger;
+use crate::mapper::{MapperService, MapperTelemetry};
+use crate::ui::capture::{self, CaptureOutcome};
+use crate::ui::games_actions;
+use crate::ui::state::{AppState, ScreenTab, UiAction};
+
+pub struct RuntimeHandle {
+    pub mapper: Option<MapperService>,
+    pub fallback_input: Option<DirectInputManager>,
+    pub active_profile_path: Option<PathBuf>,
+    pub games_list_path: PathBuf,
+    pub seen_pids: HashSet<u32>,
+    pub tick: u64,
+}
+
+impl RuntimeHandle {
+    pub fn new() -> Self {
+        Self {
+            mapper: None,
+            fallback_input: None,
+            active_profile_path: None,
+            games_list_path: default_games_list_path(),
+            seen_pids: HashSet::new(),
+            tick: 0,
+        }
+    }
+
+    pub fn is_mapper_running(&self) -> bool {
+        self.mapper.as_ref().is_some_and(MapperService::is_running)
+    }
+
+    pub fn stop_mapper(&mut self) {
+        if let Some(svc) = self.mapper.take() {
+            svc.stop();
+        }
+    }
+}
+
+pub fn init_runtime(state: &mut AppState, rt: &mut RuntimeHandle, window: &WindowHandle) {
+    state.installed_games = load_games_list(&rt.games_list_path).unwrap_or_default();
+    state.discovered_games = discover_installed_games();
+    games_actions::seed_initial_pids(rt);
+    ensure_mapper_started(state, rt, window);
+    sync_devices_from_runtime(state, rt);
+    let _ = load_profile_for_selected_device(state, rt);
+}
+
+pub fn tick_runtime(state: &mut AppState, rt: &mut RuntimeHandle, window: &WindowHandle) -> bool {
+    rt.tick = rt.tick.wrapping_add(1);
+    let mut needs_repaint = false;
+
+    if let Some(svc) = &rt.mapper {
+        if svc.is_running() {
+            state.mapper_running = true;
+            state.telemetry = svc.telemetry();
+            let raw = svc.raw_state(state.selected_device);
+            if raw != state.raw_state {
+                let xbox = map_input(&raw, &state.profile);
+                state.raw_state = raw;
+                state.mapped_state = XInputGamepad::from(&xbox);
+                needs_repaint = true;
+            }
+            if rt.tick.is_multiple_of(20) {
+                let latest = svc.devices();
+                if latest != state.devices {
+                    state.devices = latest;
+                    if state.selected_device >= state.devices.len() && !state.devices.is_empty() {
+                        state.selected_device = 0;
+                    }
+                    needs_repaint = true;
+                }
+            }
+        } else {
+            state.mapper_running = false;
+            state.telemetry = MapperTelemetry::default();
+            needs_repaint = true;
+        }
+    } else if state.tab == ScreenTab::Calibrate || state.active_target().is_some() {
+        let mgr = rt.fallback_input.get_or_insert_with(|| {
+            let mut m = DirectInputManager::new();
+            let _ = m.refresh_devices(Some(window));
+            m
+        });
+        let raw = mgr.poll_device(state.selected_device, Some(window));
+        if raw != state.raw_state {
+            let xbox = map_input(&raw, &state.profile);
+            state.raw_state = raw;
+            state.mapped_state = XInputGamepad::from(&xbox);
+            needs_repaint = true;
+        }
+    }
+
+    if state.active_target().is_some() {
+        let raw_snapshot = state.raw_state.clone();
+        match capture::poll_capture(state, &raw_snapshot) {
+            CaptureOutcome::Idle => {}
+            CaptureOutcome::Updated(_) | CaptureOutcome::WizardFinished => {
+                let _ = persist_and_sync_profile(state, rt);
+                needs_repaint = true;
+            }
+        }
+    }
+
+    if rt.tick.is_multiple_of(25) && games_actions::poll_auto_attach(state, rt) {
+        needs_repaint = true;
+    }
+
+    if state.tab == ScreenTab::Diagnostics && rt.tick.is_multiple_of(15) {
+        needs_repaint = true;
+    }
+
+    needs_repaint
+}
+
+pub fn handle_action(
+    state: &mut AppState,
+    rt: &mut RuntimeHandle,
+    action: UiAction,
+    window: &WindowHandle,
+) {
+    match action {
+        UiAction::SelectTab(tab) => {
+            state.tab = tab;
+        }
+        UiAction::HideToTray => {
+            window.hide();
+            state.status_message = "Minimized to system tray".to_string();
+        }
+        UiAction::RefreshDevices => refresh_devices(state, rt, window),
+        UiAction::SelectDevice(idx) => {
+            if idx < state.devices.len() {
+                state.selected_device = idx;
+                let note = load_profile_for_selected_device(state, rt);
+                state.status_message = note.unwrap_or_else(|| {
+                    format!("Selected controller {}", state.active_device_name())
+                });
+            }
+        }
+        UiAction::ToggleDeviceSlot(idx) => {
+            if !state.disabled_slots.remove(&idx) {
+                state.disabled_slots.insert(idx);
+                state.status_message = format!("Paused Slot {}", idx + 1);
+            } else {
+                state.status_message = format!("Enabled Slot {}", idx + 1);
+            }
+        }
+        UiAction::ToggleMapper => toggle_mapper(state, rt, window),
+        UiAction::CyclePollRate => cycle_poll_rate(state, rt, window),
+        UiAction::ZeroStickCenter => zero_stick_center(state, rt, window),
+        UiAction::StartWizard => {
+            state.tab = ScreenTab::Calibrate;
+            capture::start_wizard(state);
+        }
+        UiAction::WizardSkip => {
+            if capture::skip_wizard_step(state) {
+                let _ = persist_and_sync_profile(state, rt);
+            }
+        }
+        UiAction::WizardFinish => {
+            capture::finish_wizard(state);
+            let _ = persist_and_sync_profile(state, rt);
+        }
+        UiAction::BeginCapture(target) => capture::start_single_capture(state, target),
+        UiAction::CancelCapture => capture::cancel_capture(state),
+        UiAction::SetMappingPage(p) => state.mapping_page = p.min(1),
+        UiAction::AdjustStick { left, param, delta } => {
+            capture::adjust_stick(&mut state.profile, left, param, delta);
+            state.profile_dirty = true;
+            if let Some(svc) = &rt.mapper {
+                svc.update_profile(state.profile.clone());
+            }
+            state.status_message =
+                "Updated stick settings (click Save Profile to persist)".to_string();
+        }
+        UiAction::SaveProfile => match persist_and_sync_profile(state, rt) {
+            Ok(path) => {
+                state.status_message = format!("Saved profile to '{}'", path.display());
+            }
+            Err(err) => {
+                logger::log_error(&format!("Save profile error: {err}"));
+                state.status_message = format!("Save failed: {err}");
+            }
+        },
+        UiAction::ReloadProfile => {
+            let note = load_profile_for_selected_device(state, rt);
+            state.status_message =
+                note.unwrap_or_else(|| "Reloaded default profile for controller".to_string());
+        }
+        UiAction::ResetProfile => {
+            state.profile = state
+                .devices
+                .get(state.selected_device)
+                .map(MappingProfile::for_device)
+                .unwrap_or_else(MappingProfile::default_generic);
+            state.profile_dirty = true;
+            if let Some(svc) = &rt.mapper {
+                svc.update_profile(state.profile.clone());
+            }
+            state.status_message = "Reset controller mapping to defaults".to_string();
+        }
+        UiAction::DismissGamesAlert => state.show_games_alert = false,
+        UiAction::ToggleAutoAttach => {
+            state.auto_attach = !state.auto_attach;
+            state.status_message = if state.auto_attach {
+                "Auto-Attach Active Game enabled".to_string()
+            } else {
+                "Auto-Attach Active Game paused".to_string()
+            };
+        }
+        UiAction::ToggleGameDetails(key) => {
+            if !state.expanded_games.remove(&key) {
+                state.expanded_games.insert(key);
+            }
+        }
+        UiAction::RescanGames => games_actions::rescan_games(state, rt),
+        UiAction::AddCustomGame => games_actions::add_custom_game(state, rt, window),
+        UiAction::EnableAllGames => games_actions::enable_all_games(state, rt),
+        UiAction::DisableAllGames => games_actions::disable_all_games(state, rt),
+        UiAction::ToggleGameByKey(key) => games_actions::toggle_game_by_key(state, rt, &key),
+        UiAction::OpenGameFolder(folder) => games_actions::open_game_folder(state, &folder),
+        UiAction::CopyDiagnostics => copy_diagnostics(state),
+    }
+    window.invalidate();
+}
+
+pub fn ensure_mapper_started(state: &mut AppState, rt: &mut RuntimeHandle, window: &WindowHandle) {
+    if rt.is_mapper_running() {
+        return;
+    }
+    rt.fallback_input = None;
+    let rate = state.poll_rate;
+    match MapperService::start(state.profiles_dir.clone(), rate, None) {
+        Ok(svc) => {
+            state.telemetry = svc.telemetry();
+            state.devices = svc.devices();
+            state.mapper_running = true;
+            let connected = state
+                .devices
+                .iter()
+                .filter(|d| d.status == DeviceStatus::Connected)
+                .count();
+            rt.mapper = Some(svc);
+            state.status_message = format!(
+                "Mapper running at {} Hz ({connected} controller(s) ready)",
+                rate.hz()
+            );
+            window.set_tray_tooltip(&format!("PadBridge — Running ({} Hz)", rate.hz()));
+        }
+        Err(err) => {
+            state.mapper_running = false;
+            logger::log_error(&format!("Failed to start mapper: {err}"));
+            state.status_message = format!("Failed to start mapper: {err}");
+        }
+    }
+}
+
+pub fn toggle_mapper(state: &mut AppState, rt: &mut RuntimeHandle, window: &WindowHandle) {
+    if rt.is_mapper_running() {
+        rt.stop_mapper();
+        state.mapper_running = false;
+        state.telemetry = MapperTelemetry::default();
+        state.status_message = "Mapper stopped and shared memory cleared.".to_string();
+        window.set_tray_tooltip("PadBridge — Stopped");
+    } else {
+        ensure_mapper_started(state, rt, window);
+        let _ = load_profile_for_selected_device(state, rt);
+    }
+}
+
+fn sync_devices_from_runtime(state: &mut AppState, rt: &RuntimeHandle) {
+    if let Some(svc) = &rt.mapper
+        && svc.is_running()
+    {
+        state.devices = svc.devices();
+    } else if let Some(mgr) = &rt.fallback_input {
+        state.devices = mgr.devices();
+    }
+    if state.selected_device >= state.devices.len() && !state.devices.is_empty() {
+        state.selected_device = 0;
+    }
+}
+
+fn refresh_devices(state: &mut AppState, rt: &mut RuntimeHandle, window: &WindowHandle) {
+    if let Some(svc) = &rt.mapper
+        && svc.is_running()
+    {
+        svc.request_refresh();
+        state.devices = svc.devices();
+        let connected = state
+            .devices
+            .iter()
+            .filter(|d| d.status == DeviceStatus::Connected)
+            .count();
+        state.status_message = format!("DirectInput: {connected} controller(s) connected.");
+        return;
+    }
+    let mgr = rt
+        .fallback_input
+        .get_or_insert_with(DirectInputManager::new);
+    match mgr.refresh_devices(Some(window)) {
+        Ok(sum) => {
+            state.devices = mgr.devices();
+            state.status_message = format!(
+                "DirectInput: {} controller(s) connected.",
+                sum.total_connected
+            );
+        }
+        Err(err) => state.status_message = format!("Device scan error: {err}"),
+    }
+}
+
+fn cycle_poll_rate(state: &mut AppState, rt: &mut RuntimeHandle, window: &WindowHandle) {
+    state.poll_rate = match state.poll_rate {
+        PollRate::Hz125 => PollRate::Hz250,
+        PollRate::Hz250 => PollRate::Hz500,
+        PollRate::Hz500 => PollRate::Hz1000,
+        PollRate::Hz1000 => PollRate::Hz125,
+    };
+    state.profile.poll_hz = state.poll_rate.hz();
+    if let Some(svc) = &rt.mapper {
+        svc.update_poll_rate(state.poll_rate);
+    }
+    if let Some(mgr) = &mut rt.fallback_input {
+        mgr.set_poll_rate(state.poll_rate);
+    }
+    window.set_tray_tooltip(&format!("PadBridge — {} Hz", state.poll_rate.hz()));
+    state.status_message = format!("Poll rate set to {} Hz", state.poll_rate.hz());
+}
+
+fn zero_stick_center(state: &mut AppState, rt: &mut RuntimeHandle, window: &WindowHandle) {
+    let ok = if let Some(svc) = &rt.mapper
+        && svc.is_running()
+    {
+        if let Some(cal) = svc.calibrate_center(state.selected_device) {
+            state.profile.calibration = cal;
+            svc.update_profile(state.profile.clone());
+            true
+        } else {
+            false
+        }
+    } else {
+        let mgr = rt
+            .fallback_input
+            .get_or_insert_with(DirectInputManager::new);
+        let _ = mgr.refresh_devices(Some(window));
+        if mgr.calibrate_center(state.selected_device) {
+            if let Some(cal) = mgr.calibration(state.selected_device) {
+                state.profile.calibration = cal;
+            }
+            true
+        } else {
+            false
+        }
+    };
+    if ok {
+        let _ = persist_and_sync_profile(state, rt);
+        state.status_message = "Zeroed stick centers and saved calibration.".to_string();
+    } else {
+        state.status_message = "No active controller available to zero stick center.".to_string();
+    }
+}
+
+pub fn persist_and_sync_profile(
+    state: &mut AppState,
+    rt: &mut RuntimeHandle,
+) -> Result<PathBuf, String> {
+    let path = if let Some(dev) = state.devices.get(state.selected_device) {
+        state.profile.device_name = dev.name.clone();
+        state.profile.device_vid = dev.vid;
+        state.profile.device_pid = dev.pid;
+        state.profile.device_guid = dev.guid.clone();
+        rt.active_profile_path
+            .clone()
+            .unwrap_or_else(|| state.profiles_dir.join(profile_filename_for_device(dev)))
+    } else {
+        state.profiles_dir.join("default.padbridge")
+    };
+    save_profile_file(&path, &state.profile).map_err(|e| e.to_string())?;
+    rt.active_profile_path = Some(path.clone());
+    state.profile_dirty = false;
+    if let Some(svc) = &rt.mapper {
+        svc.update_profile(state.profile.clone());
+    }
+    let _ = sync_profile_to_installed_games(&state.profile, &rt.games_list_path);
+    Ok(path)
+}
+
+pub fn load_profile_for_selected_device(
+    state: &mut AppState,
+    rt: &mut RuntimeHandle,
+) -> Option<String> {
+    let dev: &DeviceInfo = state.devices.get(state.selected_device)?;
+    if let Some((path, loaded)) = find_matching_profile(&state.profiles_dir, dev) {
+        state.poll_rate = match loaded.poll_hz {
+            125 => PollRate::Hz125,
+            500 => PollRate::Hz500,
+            1000 => PollRate::Hz1000,
+            _ => PollRate::Hz250,
+        };
+        state.profile = loaded;
+        state.profile_dirty = false;
+        rt.active_profile_path = Some(path.clone());
+        if let Some(svc) = &rt.mapper {
+            svc.update_poll_rate(state.poll_rate);
+            svc.update_profile(state.profile.clone());
+        }
+        Some(format!("Loaded profile '{}'", path.display()))
+    } else {
+        state.profile = MappingProfile::for_device(dev);
+        state.profile_dirty = false;
+        rt.active_profile_path = Some(state.profiles_dir.join(profile_filename_for_device(dev)));
+        if let Some(svc) = &rt.mapper {
+            svc.update_profile(state.profile.clone());
+        }
+        None
+    }
+}
+
+fn copy_diagnostics(state: &mut AppState) {
+    let mut text = format!(
+        "PadBridge v{}\nDirectInput: {}\nPoll Rate: {} Hz\nMapper Running: {}\nProfiles Dir: {}\nLog File: {}\nDevices ({}):\n",
+        env!("CARGO_PKG_VERSION"),
+        state.dinput_available,
+        state.poll_rate.hz(),
+        state.mapper_running,
+        state.profiles_dir.display(),
+        state.log_path.display(),
+        state.devices.len()
+    );
+    for (i, d) in state.devices.iter().enumerate() {
+        text.push_str(&format!(
+            "  Slot {}: {} (VID:{:04X} PID:{:04X}) GUID={}\n",
+            i + 1,
+            d.name,
+            d.vid,
+            d.pid,
+            d.guid
+        ));
+    }
+    if copy_text_to_clipboard(&text) {
+        state.status_message = "Diagnostics copied to clipboard!".to_string();
+    } else {
+        state.status_message = "Failed to open Windows clipboard.".to_string();
+    }
+}

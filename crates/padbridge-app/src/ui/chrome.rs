@@ -1,0 +1,150 @@
+use padbridge_ffi::{Rect, TextAlign};
+
+use crate::ui::components::{BadgeStyle, ButtonVariant, UiCtx};
+use crate::ui::state::{AppState, ScreenTab, UiAction};
+use crate::ui::theme;
+
+pub fn draw_header(ctx: &mut UiCtx<'_, '_>, state: &AppState) {
+    let w = ctx.canvas.width();
+    ctx.canvas
+        .fill_rect(Rect::new(0, 0, w, theme::HEADER_H), theme::SURFACE_LOW);
+    ctx.canvas.draw_line(
+        0,
+        theme::HEADER_H - 1,
+        w,
+        theme::HEADER_H - 1,
+        theme::OUTLINE_VARIANT,
+        1,
+    );
+
+    // Brand mark + title + Live Input badge (left)
+    let logo_rect = Rect::new(24, 16, 32, 32);
+    ctx.canvas
+        .draw_round_rect(logo_rect, 10, Some(theme::PRIMARY), None);
+    ctx.canvas.draw_text(
+        logo_rect,
+        "PB",
+        13,
+        true,
+        theme::ON_PRIMARY,
+        TextAlign::Center,
+    );
+    ctx.canvas.draw_text(
+        Rect::new(66, 18, 96, 28),
+        "PadBridge",
+        17,
+        true,
+        theme::ON_SURFACE,
+        TextAlign::Left,
+    );
+
+    let (pill_label, pill_w, pill_style) = if state.dinput_available {
+        ("Live Input", 92, BadgeStyle::Success)
+    } else {
+        ("No DirectInput", 116, BadgeStyle::Error)
+    };
+    ctx.badge_pill(Rect::new(162, 20, pill_w, 24), pill_label, pill_style, true);
+
+    // Centered segmented 5-tab navigation
+    let tab_widths = [78, 126, 114, 72, 100];
+    let total_tabs_w: i32 = tab_widths.iter().sum::<i32>() + 12;
+    let nav_x = ((w - total_tabs_w) / 2).max(278);
+    let nav_rect = Rect::new(nav_x, 12, total_tabs_w, 40);
+    ctx.canvas.draw_round_rect(
+        nav_rect,
+        12,
+        Some(theme::SURFACE_CONTAINER),
+        Some((theme::OUTLINE_VARIANT, 1)),
+    );
+
+    let mut cx = nav_x + 4;
+    for (tab, tw) in ScreenTab::ALL.iter().zip(tab_widths.iter()) {
+        let item_rect = Rect::new(cx, 16, *tw, 32);
+        let active = state.tab == *tab;
+        let hovered = ctx.is_hovered(item_rect);
+        if active {
+            ctx.canvas
+                .draw_round_rect(item_rect, 8, Some(theme::PRIMARY), None);
+            ctx.canvas.draw_text(
+                item_rect,
+                tab.label(),
+                13,
+                true,
+                theme::ON_PRIMARY,
+                TextAlign::Center,
+            );
+        } else {
+            if hovered {
+                ctx.canvas
+                    .draw_round_rect(item_rect, 8, Some(theme::SURFACE_HIGH), None);
+            }
+            ctx.canvas.draw_text(
+                item_rect,
+                tab.label(),
+                13,
+                false,
+                if hovered {
+                    theme::ON_SURFACE
+                } else {
+                    theme::ON_SURFACE_VARIANT
+                },
+                TextAlign::Center,
+            );
+        }
+        ctx.register_hit(item_rect, UiAction::SelectTab(*tab));
+        cx += *tw + 1;
+    }
+
+    // Right utility action: Hide to Tray
+    ctx.button(
+        Rect::new(w - 134, 15, 110, 34),
+        "Hide to Tray",
+        ButtonVariant::Secondary,
+        UiAction::HideToTray,
+    );
+}
+
+pub fn draw_footer(ctx: &mut UiCtx<'_, '_>, state: &AppState) {
+    let w = ctx.canvas.width();
+    let h = ctx.canvas.height();
+    let y = h - theme::FOOTER_H;
+
+    ctx.canvas
+        .fill_rect(Rect::new(0, y, w, theme::FOOTER_H), theme::SURFACE_LOW);
+    ctx.canvas.draw_line(0, y, w, y, theme::OUTLINE_VARIANT, 1);
+
+    let dot_color = if state.mapper_running {
+        theme::SUCCESS
+    } else {
+        theme::OUTLINE
+    };
+    ctx.canvas
+        .draw_ellipse(Rect::new(24, y + 16, 8, 8), Some(dot_color), None);
+
+    let left_text = if state.mapper_running {
+        format!(
+            "Mapper: Running ({} Hz) · {} active slot(s)",
+            state.poll_rate.hz(),
+            state.telemetry.active_slots
+        )
+    } else {
+        format!("Mapper: Stopped ({} Hz)", state.poll_rate.hz())
+    };
+    ctx.canvas.draw_text(
+        Rect::new(38, y, 360, theme::FOOTER_H),
+        &left_text,
+        12,
+        false,
+        theme::ON_SURFACE_VARIANT,
+        TextAlign::Left,
+    );
+
+    ctx.canvas.draw_text(
+        Rect::new(410, y, w - 434, theme::FOOTER_H),
+        &state.status_message,
+        12,
+        false,
+        theme::ON_SURFACE_VARIANT,
+        TextAlign::Right,
+    );
+}

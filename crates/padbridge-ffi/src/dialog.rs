@@ -1,14 +1,16 @@
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::raw::{
-    BIF_NEWDIALOGSTYLE, BIF_RETURNONLYFSDIRS, BROWSEINFOW, CloseHandle, CoTaskMemFree,
-    CreateToolhelp32Snapshot, DWORD, GetForegroundWindow, GetLocalTime, GetOpenFileNameW,
-    GetWindowThreadProcessId, INVALID_HANDLE_VALUE, MAX_PATH, OFN_EXPLORER, OFN_FILEMUSTEXIST,
-    OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST, OPENFILENAMEW, OpenProcess,
-    PROCESS_QUERY_LIMITED_INFORMATION, PROCESSENTRY32W, Process32FirstW, Process32NextW,
-    QueryFullProcessImageNameW, SHBrowseForFolderW, SHGetPathFromIDListW, SYSTEMTIME,
-    TH32CS_SNAPPROCESS, from_wide_null, to_wide_null,
+    BIF_NEWDIALOGSTYLE, BIF_RETURNONLYFSDIRS, BROWSEINFOW, CF_UNICODETEXT, CloseClipboard,
+    CloseHandle, CoTaskMemFree, CreateToolhelp32Snapshot, DWORD, EmptyClipboard, GMEM_MOVEABLE,
+    GetForegroundWindow, GetLocalTime, GetOpenFileNameW, GetWindowThreadProcessId, GlobalAlloc,
+    GlobalFree, GlobalLock, GlobalUnlock, INVALID_HANDLE_VALUE, MAX_PATH, OFN_EXPLORER,
+    OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST, OPENFILENAMEW, OpenClipboard,
+    OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESSENTRY32W, Process32FirstW,
+    Process32NextW, QueryFullProcessImageNameW, SHBrowseForFolderW, SHGetPathFromIDListW,
+    SW_SHOWNORMAL_FALLBACK, SYSTEMTIME, SetClipboardData, ShellExecuteW, TH32CS_SNAPPROCESS,
+    from_wide_null, to_wide_null,
 };
 use crate::window::WindowHandle;
 
@@ -191,4 +193,76 @@ pub fn now_iso_timestamp() -> String {
         "{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:03}",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, st.wMilliseconds
     )
+}
+
+pub fn open_folder_in_explorer(path: &Path) -> bool {
+    let dir = if path.is_file() {
+        path.parent().unwrap_or(path)
+    } else {
+        path
+    };
+    let op_w = to_wide_null("explore");
+    let path_w = to_wide_null(&dir.to_string_lossy());
+    // SAFETY: `ShellExecuteW` opens Windows Explorer for `path_w` with null parent and params.
+    let res = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            op_w.as_ptr(),
+            path_w.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL_FALLBACK,
+        )
+    };
+    (res as usize) > 32
+}
+
+pub fn copy_text_to_clipboard(text: &str) -> bool {
+    let wide = to_wide_null(text);
+    let byte_len = wide.len() * size_of::<u16>();
+    // SAFETY: Opens clipboard owned by current task; always closed on exit path.
+    if unsafe { OpenClipboard(std::ptr::null_mut()) } == 0 {
+        return false;
+    }
+    // SAFETY: Empties clipboard before placing newly allocated UTF-16 buffer.
+    unsafe {
+        EmptyClipboard();
+    }
+    // SAFETY: Allocates moveable global memory required by `SetClipboardData(CF_UNICODETEXT)`.
+    let hmem = unsafe { GlobalAlloc(GMEM_MOVEABLE, byte_len) };
+    if hmem.is_null() {
+        // SAFETY: Clipboard is open and must be closed before returning.
+        unsafe {
+            CloseClipboard();
+        }
+        return false;
+    }
+    // SAFETY: Locks `hmem`, copies `wide` UTF-16 bytes, and unlocks before handing to clipboard.
+    let ptr = unsafe { GlobalLock(hmem) } as *mut u16;
+    if ptr.is_null() {
+        // SAFETY: Frees unowned `hmem` and closes clipboard on lock failure.
+        unsafe {
+            GlobalFree(hmem);
+            CloseClipboard();
+        }
+        return false;
+    }
+    // SAFETY: `ptr` points to `byte_len` writable bytes matching `wide.len()` `u16`s.
+    unsafe {
+        std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr, wide.len());
+        GlobalUnlock(hmem);
+    }
+    // SAFETY: Transfers ownership of `hmem` to the system clipboard on success.
+    let ok = unsafe { !SetClipboardData(CF_UNICODETEXT, hmem).is_null() };
+    if !ok {
+        // SAFETY: System did not take ownership of `hmem`, so free it here.
+        unsafe {
+            GlobalFree(hmem);
+        }
+    }
+    // SAFETY: Always close the opened clipboard.
+    unsafe {
+        CloseClipboard();
+    }
+    ok
 }

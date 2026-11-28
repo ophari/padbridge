@@ -7,8 +7,9 @@ pub mod window;
 
 pub use canvas::{Canvas, Color, Rect, TextAlign};
 pub use dialog::{
-    foreground_process_exe_path, now_iso_timestamp, pick_folder_dialog, pick_game_exe_dialog,
-    scan_new_process_exe_paths, today_iso_date,
+    copy_text_to_clipboard, foreground_process_exe_path, now_iso_timestamp,
+    open_folder_in_explorer, pick_folder_dialog, pick_game_exe_dialog, scan_new_process_exe_paths,
+    today_iso_date,
 };
 pub use dinput::{
     DI8DEVCLASS_GAMECTRL, DIEDFL_ATTACHEDONLY, DIRECTINPUT_VERSION, DISCL_BACKGROUND,

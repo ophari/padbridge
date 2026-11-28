@@ -1,0 +1,295 @@
+use std::collections::HashSet;
+use std::path::PathBuf;
+
+use padbridge_core::game::GameEntry;
+use padbridge_core::mapping::MappingProfile;
+use padbridge_core::state::{DeviceInfo, RawInputState};
+use padbridge_ffi::is_dinput8_available;
+use padbridge_input::PollRate;
+use padbridge_xinput::XInputGamepad;
+
+use crate::installer::DiscoveredGame;
+use crate::mapper::MapperTelemetry;
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum ScreenTab {
+    Devices,
+    Calibrate,
+    Mapping,
+    Games,
+    Diagnostics,
+}
+
+impl ScreenTab {
+    pub const ALL: [Self; 5] = [
+        Self::Devices,
+        Self::Calibrate,
+        Self::Mapping,
+        Self::Games,
+        Self::Diagnostics,
+    ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Devices => "Devices",
+            Self::Calibrate => "Calibrate & Test",
+            Self::Mapping => "Advanced Map",
+            Self::Games => "Games",
+            Self::Diagnostics => "Diagnostics",
+        }
+    }
+
+    pub fn from_env() -> Option<Self> {
+        let val = std::env::var("PADBRIDGE_START_TAB").ok()?;
+        match val.to_ascii_lowercase().as_str() {
+            "devices" => Some(Self::Devices),
+            "calibrate" | "test" => Some(Self::Calibrate),
+            "mapping" | "map" => Some(Self::Mapping),
+            "games" => Some(Self::Games),
+            "diagnostics" | "diag" => Some(Self::Diagnostics),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum MappingTarget {
+    ButtonA,
+    ButtonB,
+    ButtonX,
+    ButtonY,
+    LeftBumper,
+    RightBumper,
+    Back,
+    Start,
+    Guide,
+    LeftThumb,
+    RightThumb,
+    DpadUp,
+    DpadDown,
+    DpadLeft,
+    DpadRight,
+    LeftTrigger,
+    RightTrigger,
+    LeftStickX,
+    LeftStickY,
+    RightStickX,
+    RightStickY,
+}
+
+impl MappingTarget {
+    pub const TABLE_ROWS: [Self; 21] = [
+        Self::ButtonA,
+        Self::ButtonB,
+        Self::ButtonX,
+        Self::ButtonY,
+        Self::LeftBumper,
+        Self::RightBumper,
+        Self::Back,
+        Self::Start,
+        Self::Guide,
+        Self::LeftThumb,
+        Self::RightThumb,
+        Self::DpadUp,
+        Self::DpadDown,
+        Self::DpadLeft,
+        Self::DpadRight,
+        Self::LeftTrigger,
+        Self::RightTrigger,
+        Self::LeftStickX,
+        Self::LeftStickY,
+        Self::RightStickX,
+        Self::RightStickY,
+    ];
+
+    pub const WIZARD_ORDER: [Self; 20] = [
+        Self::ButtonA,
+        Self::ButtonB,
+        Self::ButtonX,
+        Self::ButtonY,
+        Self::LeftBumper,
+        Self::RightBumper,
+        Self::LeftTrigger,
+        Self::RightTrigger,
+        Self::Back,
+        Self::Start,
+        Self::LeftThumb,
+        Self::RightThumb,
+        Self::DpadUp,
+        Self::DpadDown,
+        Self::DpadLeft,
+        Self::DpadRight,
+        Self::LeftStickX,
+        Self::LeftStickY,
+        Self::RightStickX,
+        Self::RightStickY,
+    ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::ButtonA => "A Button",
+            Self::ButtonB => "B Button",
+            Self::ButtonX => "X Button",
+            Self::ButtonY => "Y Button",
+            Self::LeftBumper => "LB (Left Bumper)",
+            Self::RightBumper => "RB (Right Bumper)",
+            Self::Back => "Back / Select",
+            Self::Start => "Start",
+            Self::Guide => "Guide / Home",
+            Self::LeftThumb => "L3 (Left Stick Click)",
+            Self::RightThumb => "R3 (Right Stick Click)",
+            Self::DpadUp => "D-Pad Up",
+            Self::DpadDown => "D-Pad Down",
+            Self::DpadLeft => "D-Pad Left",
+            Self::DpadRight => "D-Pad Right",
+            Self::LeftTrigger => "LT (Left Trigger)",
+            Self::RightTrigger => "RT (Right Trigger)",
+            Self::LeftStickX => "Left Stick X",
+            Self::LeftStickY => "Left Stick Y",
+            Self::RightStickX => "Right Stick X",
+            Self::RightStickY => "Right Stick Y",
+        }
+    }
+
+    pub const fn is_axis_target(self) -> bool {
+        matches!(
+            self,
+            Self::LeftStickX | Self::LeftStickY | Self::RightStickX | Self::RightStickY
+        )
+    }
+
+    pub const fn is_trigger_target(self) -> bool {
+        matches!(self, Self::LeftTrigger | Self::RightTrigger)
+    }
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum StickParam {
+    Deadzone,
+    AntiDeadzone,
+    Exponent,
+    InvertX,
+    InvertY,
+}
+
+#[allow(dead_code)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UiAction {
+    SelectTab(ScreenTab),
+    HideToTray,
+    RefreshDevices,
+    SelectDevice(usize),
+    ToggleDeviceSlot(usize),
+    ToggleMapper,
+    CyclePollRate,
+    ZeroStickCenter,
+    StartWizard,
+    WizardSkip,
+    WizardFinish,
+    BeginCapture(MappingTarget),
+    CancelCapture,
+    SetMappingPage(usize),
+    AdjustStick {
+        left: bool,
+        param: StickParam,
+        delta: i32,
+    },
+    SaveProfile,
+    ReloadProfile,
+    ResetProfile,
+    ToggleAutoAttach,
+    DismissGamesAlert,
+    RescanGames,
+    AddCustomGame,
+    EnableAllGames,
+    DisableAllGames,
+    ToggleGameByKey(String),
+    ToggleGameDetails(String),
+    OpenGameFolder(String),
+    CopyDiagnostics,
+}
+
+#[derive(Clone, Debug)]
+pub struct CaptureSession {
+    pub target: MappingTarget,
+    pub baseline: RawInputState,
+    pub waiting_for_release: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct WizardSession {
+    pub step: usize,
+    pub capture: CaptureSession,
+}
+
+pub struct AppState {
+    pub tab: ScreenTab,
+    pub dinput_available: bool,
+    pub poll_rate: PollRate,
+    pub mapper_running: bool,
+    pub telemetry: MapperTelemetry,
+    pub devices: Vec<DeviceInfo>,
+    pub selected_device: usize,
+    pub disabled_slots: HashSet<usize>,
+    pub raw_state: RawInputState,
+    pub mapped_state: XInputGamepad,
+    pub profile: MappingProfile,
+    pub profile_dirty: bool,
+    pub mapping_page: usize,
+    pub capture: Option<CaptureSession>,
+    pub wizard: Option<WizardSession>,
+    pub auto_attach: bool,
+    pub show_games_alert: bool,
+    pub discovered_games: Vec<DiscoveredGame>,
+    pub installed_games: Vec<GameEntry>,
+    pub expanded_games: HashSet<String>,
+    pub last_active_exe: String,
+    pub profiles_dir: PathBuf,
+    pub log_path: PathBuf,
+    pub status_message: String,
+}
+
+impl AppState {
+    pub fn new(profiles_dir: PathBuf, log_path: PathBuf) -> Self {
+        Self {
+            tab: ScreenTab::from_env().unwrap_or(ScreenTab::Devices),
+            dinput_available: is_dinput8_available(),
+            poll_rate: PollRate::Hz250,
+            mapper_running: false,
+            telemetry: MapperTelemetry::default(),
+            devices: Vec::new(),
+            selected_device: 0,
+            disabled_slots: HashSet::new(),
+            raw_state: RawInputState::default(),
+            mapped_state: XInputGamepad::default(),
+            profile: MappingProfile::default_generic(),
+            profile_dirty: false,
+            mapping_page: 0,
+            capture: None,
+            wizard: None,
+            auto_attach: true,
+            show_games_alert: true,
+            discovered_games: Vec::new(),
+            installed_games: Vec::new(),
+            expanded_games: HashSet::new(),
+            last_active_exe: String::new(),
+            profiles_dir,
+            log_path,
+            status_message: "Ready".to_string(),
+        }
+    }
+
+    pub fn active_target(&self) -> Option<MappingTarget> {
+        self.wizard
+            .as_ref()
+            .map(|w| w.capture.target)
+            .or_else(|| self.capture.as_ref().map(|c| c.target))
+    }
+
+    pub fn active_device_name(&self) -> &str {
+        self.devices
+            .get(self.selected_device)
+            .map(|d| d.name.as_str())
+            .unwrap_or("No Controller Selected")
+    }
+}

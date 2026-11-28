@@ -70,6 +70,7 @@ pub const WM_APP: UINT = 0x8000;
 pub const GWLP_USERDATA: i32 = -21;
 
 pub const SW_HIDE: i32 = 0;
+pub const SW_SHOWNORMAL_FALLBACK: i32 = 1;
 pub const SW_SHOW: i32 = 5;
 pub const SW_RESTORE: i32 = 9;
 
@@ -93,6 +94,7 @@ pub const DT_RIGHT: UINT = 0x0002;
 pub const DT_VCENTER: UINT = 0x0004;
 pub const DT_WORDBREAK: UINT = 0x0010;
 pub const DT_SINGLELINE: UINT = 0x0020;
+pub const DT_NOPREFIX: UINT = 0x0800;
 pub const DT_END_ELLIPSIS: UINT = 0x0000_8000;
 
 pub const FW_NORMAL: i32 = 400;
@@ -360,8 +362,15 @@ pub struct BROWSEINFOW {
     pub iImage: i32,
 }
 
+pub const GMEM_MOVEABLE: UINT = 0x0002;
+pub const CF_UNICODETEXT: UINT = 13;
+
 #[link(name = "kernel32")]
 unsafe extern "system" {
+    pub fn GlobalAlloc(uFlags: UINT, dwBytes: usize) -> HANDLE;
+    pub fn GlobalLock(hMem: HANDLE) -> *mut c_void;
+    pub fn GlobalUnlock(hMem: HANDLE) -> BOOL;
+    pub fn GlobalFree(hMem: HANDLE) -> HANDLE;
     pub fn GetModuleHandleW(lpModuleName: *const u16) -> HMODULE;
     pub fn LoadLibraryW(lpLibFileName: *const u16) -> HMODULE;
     pub fn GetProcAddress(hModule: HMODULE, lpProcName: LPCSTR) -> FARPROC;
@@ -478,6 +487,10 @@ unsafe extern "system" {
     pub fn GetCursorPos(lpPoint: *mut POINT) -> BOOL;
     pub fn GetForegroundWindow() -> HWND;
     pub fn GetWindowThreadProcessId(hWnd: HWND, lpdwProcessId: *mut DWORD) -> DWORD;
+    pub fn OpenClipboard(hWndNewOwner: HWND) -> BOOL;
+    pub fn EmptyClipboard() -> BOOL;
+    pub fn SetClipboardData(uFormat: UINT, hMem: HANDLE) -> HANDLE;
+    pub fn CloseClipboard() -> BOOL;
 }
 
 #[link(name = "gdi32")]
@@ -511,6 +524,7 @@ unsafe extern "system" {
         height: i32,
     ) -> BOOL;
     pub fn Ellipse(hdc: HDC, left: i32, top: i32, right: i32, bottom: i32) -> BOOL;
+    pub fn Polygon(hdc: HDC, apt: *const POINT, cpt: i32) -> BOOL;
     pub fn MoveToEx(hdc: HDC, x: i32, y: i32, lppt: *mut POINT) -> BOOL;
     pub fn LineTo(hdc: HDC, x: i32, y: i32) -> BOOL;
     pub fn SetBkMode(hdc: HDC, mode: i32) -> i32;
@@ -538,6 +552,14 @@ unsafe extern "system" {
     pub fn Shell_NotifyIconW(dwMessage: DWORD, lpData: *const NOTIFYICONDATAW) -> BOOL;
     pub fn SHBrowseForFolderW(lpbi: *mut BROWSEINFOW) -> *mut c_void;
     pub fn SHGetPathFromIDListW(pidl: *const c_void, pszPath: *mut u16) -> BOOL;
+    pub fn ShellExecuteW(
+        hwnd: HWND,
+        lpOperation: *const u16,
+        lpFile: *const u16,
+        lpParameters: *const u16,
+        lpDirectory: *const u16,
+        nShowCmd: i32,
+    ) -> HINSTANCE;
 }
 
 #[link(name = "ole32")]

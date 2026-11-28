@@ -2,11 +2,11 @@ use std::marker::PhantomData;
 
 use crate::raw::{
     CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, CreateFontW, CreatePen, CreateSolidBrush,
-    DEFAULT_CHARSET, DEFAULT_PITCH, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_RIGHT, DT_SINGLELINE,
-    DT_VCENTER, DT_WORDBREAK, DeleteObject, DrawTextW, Ellipse, FW_BOLD, FW_NORMAL, FW_SEMIBOLD,
-    FillRect, GetStockObject, HDC, HGDIOBJ, LineTo, MoveToEx, NULL_BRUSH, OUT_DEFAULT_PRECIS,
-    PS_SOLID, RECT, RoundRect, SelectObject, SetBkMode, SetTextColor, TRANSPARENT, rgb,
-    to_wide_null,
+    DEFAULT_CHARSET, DEFAULT_PITCH, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_RIGHT,
+    DT_SINGLELINE, DT_VCENTER, DT_WORDBREAK, DeleteObject, DrawTextW, Ellipse, FW_BOLD, FW_NORMAL,
+    FW_SEMIBOLD, FillRect, GetStockObject, HDC, HGDIOBJ, LineTo, MoveToEx, NULL_BRUSH,
+    OUT_DEFAULT_PRECIS, POINT, PS_SOLID, Polygon, RECT, RoundRect, SelectObject, SetBkMode,
+    SetTextColor, TRANSPARENT, rgb, to_wide_null,
 };
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -250,6 +250,54 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    pub fn draw_polygon(
+        &mut self,
+        points: &[(i32, i32)],
+        fill: Option<Color>,
+        stroke: Option<(Color, i32)>,
+    ) {
+        if points.len() < 3 {
+            return;
+        }
+        let win_pts: Vec<POINT> = points.iter().map(|&(x, y)| POINT { x, y }).collect();
+        let owned_brush = fill.map(|c| {
+            // SAFETY: Creates an owned solid brush cleaned up on drop.
+            OwnedGdiObject(unsafe { CreateSolidBrush(c.to_colorref()) })
+        });
+        let brush_handle = match &owned_brush {
+            Some(b) if !b.0.is_null() => b.0,
+            // SAFETY: Stock `NULL_BRUSH` is never deleted.
+            _ => unsafe { GetStockObject(NULL_BRUSH) },
+        };
+        let fallback_pen = stroke.is_none().then(|| {
+            // SAFETY: Temporary pen matching fill color, deleted on drop.
+            OwnedGdiObject(unsafe {
+                CreatePen(
+                    PS_SOLID,
+                    1,
+                    fill.unwrap_or(Color::new(0, 0, 0)).to_colorref(),
+                )
+            })
+        });
+        let owned_pen = stroke.map(|(c, w)| {
+            // SAFETY: Temporary stroke pen, deleted on drop.
+            OwnedGdiObject(unsafe { CreatePen(PS_SOLID, w.max(1), c.to_colorref()) })
+        });
+        let pen_handle = owned_pen
+            .as_ref()
+            .or(fallback_pen.as_ref())
+            .map(|p| p.0)
+            .unwrap_or(std::ptr::null_mut());
+
+        // SAFETY: Guards restore prior DC objects before owned GDI handles drop.
+        let _guard_b = unsafe { SelectedGdiObject::select(self.hdc, brush_handle) };
+        let _guard_p = unsafe { SelectedGdiObject::select(self.hdc, pen_handle) };
+        // SAFETY: `self.hdc` and `win_pts` are valid for the duration of `Polygon`.
+        unsafe {
+            Polygon(self.hdc, win_pts.as_ptr(), win_pts.len() as i32);
+        }
+    }
+
     pub fn draw_line(&mut self, x1: i32, y1: i32, x2: i32, y2: i32, color: Color, width: i32) {
         // SAFETY: Creates a temporary pen deleted on drop.
         let pen = OwnedGdiObject(unsafe { CreatePen(PS_SOLID, width.max(1), color.to_colorref()) });
@@ -274,7 +322,19 @@ impl<'a> Canvas<'a> {
         color: Color,
         align: TextAlign,
     ) {
-        self.draw_text_internal(rect, text, size, bold, color, align, false);
+        self.draw_text_internal(rect, text, "Segoe UI", size, bold, color, align, false);
+    }
+
+    pub fn draw_mono_text(
+        &mut self,
+        rect: Rect,
+        text: &str,
+        size: i32,
+        bold: bool,
+        color: Color,
+        align: TextAlign,
+    ) {
+        self.draw_text_internal(rect, text, "Consolas", size, bold, color, align, false);
     }
 
     pub fn draw_text_wrapped(
@@ -286,7 +346,7 @@ impl<'a> Canvas<'a> {
         color: Color,
         align: TextAlign,
     ) {
-        self.draw_text_internal(rect, text, size, bold, color, align, true);
+        self.draw_text_internal(rect, text, "Segoe UI", size, bold, color, align, true);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -294,13 +354,14 @@ impl<'a> Canvas<'a> {
         &mut self,
         rect: Rect,
         text: &str,
+        face_name: &str,
         size: i32,
         bold: bool,
         color: Color,
         align: TextAlign,
         wrapped: bool,
     ) {
-        let face = to_wide_null("Segoe UI");
+        let face = to_wide_null(face_name);
         let weight = if bold {
             FW_BOLD
         } else if size >= 15 {
@@ -338,11 +399,12 @@ impl<'a> Canvas<'a> {
             return;
         }
 
-        let mut flags = match align {
-            TextAlign::Left => DT_LEFT,
-            TextAlign::Center => DT_CENTER,
-            TextAlign::Right => DT_RIGHT,
-        };
+        let mut flags = DT_NOPREFIX
+            | match align {
+                TextAlign::Left => DT_LEFT,
+                TextAlign::Center => DT_CENTER,
+                TextAlign::Right => DT_RIGHT,
+            };
         if wrapped {
             flags |= DT_WORDBREAK;
         } else {
