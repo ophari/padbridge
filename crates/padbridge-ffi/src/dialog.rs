@@ -1,10 +1,55 @@
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 use crate::raw::{
-    BIF_NEWDIALOGSTYLE, BIF_RETURNONLYFSDIRS, BROWSEINFOW, CoTaskMemFree, GetLocalTime, MAX_PATH,
-    SHBrowseForFolderW, SHGetPathFromIDListW, SYSTEMTIME, from_wide_null, to_wide_null,
+    BIF_NEWDIALOGSTYLE, BIF_RETURNONLYFSDIRS, BROWSEINFOW, CloseHandle, CoTaskMemFree,
+    CreateToolhelp32Snapshot, DWORD, GetForegroundWindow, GetLocalTime, GetOpenFileNameW,
+    GetWindowThreadProcessId, INVALID_HANDLE_VALUE, MAX_PATH, OFN_EXPLORER, OFN_FILEMUSTEXIST,
+    OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST, OPENFILENAMEW, OpenProcess,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+    QueryFullProcessImageNameW, SHBrowseForFolderW, SHGetPathFromIDListW, SYSTEMTIME,
+    TH32CS_SNAPPROCESS, from_wide_null, to_wide_null,
 };
 use crate::window::WindowHandle;
+
+pub fn pick_game_exe_dialog(owner: &WindowHandle, title: &str) -> Option<PathBuf> {
+    let title_w = to_wide_null(title);
+    // Double-null-terminated Win32 filter string: "Game Executable (*.exe)\0*.exe\0All Files (*.*)\0*.*\0\0"
+    let mut filter_w: Vec<u16> = Vec::new();
+    for part in ["Game Executable (*.exe)", "*.exe", "All Files (*.*)", "*.*"] {
+        filter_w.extend(part.encode_utf16());
+        filter_w.push(0);
+    }
+    filter_w.push(0);
+
+    let mut file_buf = [0_u16; 1024];
+    let def_ext = to_wide_null("exe");
+
+    // SAFETY: Zero-initialized `OPENFILENAMEW` with exact `lStructSize` and valid stack buffers.
+    let mut ofn: OPENFILENAMEW = unsafe { std::mem::zeroed() };
+    ofn.lStructSize = size_of::<OPENFILENAMEW>() as DWORD;
+    ofn.hwndOwner = owner.raw_hwnd();
+    ofn.lpstrFilter = filter_w.as_ptr();
+    ofn.nFilterIndex = 1;
+    ofn.lpstrFile = file_buf.as_mut_ptr();
+    ofn.nMaxFile = file_buf.len() as DWORD;
+    ofn.lpstrTitle = title_w.as_ptr();
+    ofn.Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    ofn.lpstrDefExt = def_ext.as_ptr();
+
+    // SAFETY: Modal Win32 common file open dialog; all pointers stay valid until return.
+    let ok = unsafe { GetOpenFileNameW(&mut ofn) };
+    if ok == 0 {
+        return None;
+    }
+
+    let path_str = from_wide_null(&file_buf);
+    if path_str.is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(path_str))
+    }
+}
 
 pub fn pick_folder_dialog(owner: &WindowHandle, title: &str) -> Option<PathBuf> {
     let title_w = to_wide_null(title);
@@ -43,6 +88,88 @@ pub fn pick_folder_dialog(owner: &WindowHandle, title: &str) -> Option<PathBuf> 
     } else {
         Some(PathBuf::from(path_str))
     }
+}
+
+pub fn query_process_exe_path(pid: u32) -> Option<PathBuf> {
+    if pid == 0 {
+        return None;
+    }
+    // SAFETY: Opens process with minimal `PROCESS_QUERY_LIMITED_INFORMATION` rights (no admin needed).
+    let hproc = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if hproc.is_null() {
+        return None;
+    }
+
+    let mut buf = [0_u16; 1024];
+    let mut size = buf.len() as DWORD;
+    // SAFETY: Queries full Win32 path of `hproc` into `buf` and always closes `hproc`.
+    let ok = unsafe {
+        let r = QueryFullProcessImageNameW(hproc, 0, buf.as_mut_ptr(), &mut size);
+        CloseHandle(hproc);
+        r
+    };
+    if ok == 0 || size == 0 {
+        return None;
+    }
+
+    let path = from_wide_null(&buf[..size as usize]);
+    if path.is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(path))
+    }
+}
+
+pub fn foreground_process_exe_path() -> Option<(u32, PathBuf)> {
+    // SAFETY: Queries the current foreground window and its owning process ID.
+    let pid = unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.is_null() {
+            return None;
+        }
+        let mut out_pid: DWORD = 0;
+        GetWindowThreadProcessId(hwnd, &mut out_pid);
+        out_pid
+    };
+    query_process_exe_path(pid).map(|p| (pid, p))
+}
+
+/// Scans running processes via `CreateToolhelp32Snapshot` and returns `(pid, exe_path)` only for
+/// newly observed PIDs not yet in `seen_pids` (pruning dead PIDs automatically).
+pub fn scan_new_process_exe_paths(seen_pids: &mut HashSet<u32>) -> Vec<(u32, PathBuf)> {
+    // SAFETY: `CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)` takes a lightweight kernel snapshot.
+    let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    if snap.is_null() || snap == INVALID_HANDLE_VALUE {
+        return Vec::new();
+    }
+
+    let mut current_pids = HashSet::with_capacity(seen_pids.len().max(64));
+    let mut newly_spawned = Vec::new();
+
+    // SAFETY: Zero-initialized `PROCESSENTRY32W` with `dwSize` set before `Process32FirstW`.
+    let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
+    entry.dwSize = size_of::<PROCESSENTRY32W>() as DWORD;
+
+    // SAFETY: Iterates process snapshot with valid `snap` handle and `entry` struct, closing `snap` at end.
+    unsafe {
+        let mut ok = Process32FirstW(snap, &mut entry);
+        while ok != 0 {
+            let pid = entry.th32ProcessID;
+            if pid != 0 {
+                current_pids.insert(pid);
+                if !seen_pids.contains(&pid)
+                    && let Some(path) = query_process_exe_path(pid)
+                {
+                    newly_spawned.push((pid, path));
+                }
+            }
+            ok = Process32NextW(snap, &mut entry);
+        }
+        CloseHandle(snap);
+    }
+
+    *seen_pids = current_pids;
+    newly_spawned
 }
 
 pub fn today_iso_date() -> String {

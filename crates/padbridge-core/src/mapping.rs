@@ -134,6 +134,64 @@ impl MappingProfile {
         profile.device_vid = dev.vid;
         profile.device_pid = dev.pid;
         profile.device_guid = dev.guid.clone();
+
+        // Smart out-of-the-box layout for Twin USB Gamepad (0810:0001 / 0079:0006)
+        // and generic 4-axis PS2-style DualShock DirectInput adapters (axes X, Y, Z, Rz).
+        let is_twin_ps_clone = (dev.vid == 0x0810 && dev.pid == 0x0001)
+            || (dev.vid == 0x0079 && dev.pid == 0x0006)
+            || dev.name.to_ascii_lowercase().contains("twin usb");
+        if is_twin_ps_clone {
+            profile
+                .buttons
+                .insert(XboxButton::Y, PhysicalSource::Button(0));
+            profile
+                .buttons
+                .insert(XboxButton::B, PhysicalSource::Button(1));
+            profile
+                .buttons
+                .insert(XboxButton::A, PhysicalSource::Button(2));
+            profile
+                .buttons
+                .insert(XboxButton::X, PhysicalSource::Button(3));
+            profile.left_trigger = PhysicalSource::Button(4);
+            profile.right_trigger = PhysicalSource::Button(5);
+            profile
+                .buttons
+                .insert(XboxButton::LeftShoulder, PhysicalSource::Button(6));
+            profile
+                .buttons
+                .insert(XboxButton::RightShoulder, PhysicalSource::Button(7));
+            profile
+                .buttons
+                .insert(XboxButton::Back, PhysicalSource::Button(8));
+            profile
+                .buttons
+                .insert(XboxButton::Start, PhysicalSource::Button(9));
+            profile
+                .buttons
+                .insert(XboxButton::LeftThumb, PhysicalSource::Button(10));
+            profile
+                .buttons
+                .insert(XboxButton::RightThumb, PhysicalSource::Button(11));
+            profile.right_x = PhysicalSource::Axis {
+                axis: RawAxisId::Rz,
+                invert: false,
+            };
+            profile.right_y = PhysicalSource::Axis {
+                axis: RawAxisId::Z,
+                invert: true,
+            };
+        } else if dev.axis_count == 4 {
+            profile.right_x = PhysicalSource::Axis {
+                axis: RawAxisId::Z,
+                invert: false,
+            };
+            profile.right_y = PhysicalSource::Axis {
+                axis: RawAxisId::Rz,
+                invert: true,
+            };
+        }
+
         profile
     }
 

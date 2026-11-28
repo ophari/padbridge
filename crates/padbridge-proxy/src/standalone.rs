@@ -7,13 +7,13 @@ use std::sync::{Mutex, OnceLock};
 
 use padbridge_core::config::parse_profile_file;
 use padbridge_core::mapping::{MappingProfile, map_input};
-use padbridge_core::state::RawInputState;
+use padbridge_core::state::{DeviceInfo, DeviceStatus, RawInputState};
 use padbridge_xinput::{XInputGamepad, XInputState};
 
 use crate::forward::own_module_path;
 use crate::raw::{
     BOOL, BYTE, DWORD, FreeLibrary, GUID, GetModuleHandleW, GetProcAddress, HINSTANCE, HMODULE,
-    HRESULT, HWND, LONG, LoadLibraryW, MAX_PATH, ULONG, WORD, to_wide_null,
+    HRESULT, HWND, LONG, LoadLibraryW, MAX_PATH, ULONG, WORD, from_wide_null, to_wide_null,
 };
 
 const DIRECTINPUT_VERSION: DWORD = 0x0800;
@@ -28,8 +28,12 @@ const DIDFT_BUTTON: DWORD = 0x0000_000C;
 const DIDFT_POV: DWORD = 0x0000_0010;
 const DIDFT_ANYINSTANCE: DWORD = 0x00FF_FF00;
 const DIDFT_OPTIONAL: DWORD = 0x8000_0000;
+const DIPH_DEVICE: DWORD = 0;
+const DIPROP_RANGE: *const GUID = std::ptr::without_provenance(4);
+const DIPROP_DEADZONE: *const GUID = std::ptr::without_provenance(5);
 const DIERR_INPUTLOST: HRESULT = 0x8007_001Eu32 as HRESULT;
 const DIERR_NOTACQUIRED: HRESULT = 0x8007_000Cu32 as HRESULT;
+const MAX_SLOTS: usize = 4;
 
 const IID_IDIRECTINPUT8W: GUID = GUID {
     data1: 0xBF79_8031,
@@ -105,6 +109,27 @@ struct DIDATAFORMAT {
     rgodf: *mut DIOBJECTDATAFORMAT,
 }
 
+#[repr(C)]
+struct DIPROPHEADER {
+    dwSize: DWORD,
+    dwHeaderSize: DWORD,
+    dwObj: DWORD,
+    dwHow: DWORD,
+}
+
+#[repr(C)]
+struct DIPROPRANGE {
+    diph: DIPROPHEADER,
+    lMin: LONG,
+    lMax: LONG,
+}
+
+#[repr(C)]
+struct DIPROPDWORD {
+    diph: DIPROPHEADER,
+    dwData: DWORD,
+}
+
 type DirectInput8CreateFn = unsafe extern "system" fn(
     HINSTANCE,
     DWORD,
@@ -152,7 +177,11 @@ struct IDirectInputDevice8WVtbl {
     _get_caps: *const c_void,
     _enum_objects: *const c_void,
     _get_prop: *const c_void,
-    _set_prop: *const c_void,
+    set_property: unsafe extern "system" fn(
+        *mut IDirectInputDevice8W,
+        *const GUID,
+        *const DIPROPHEADER,
+    ) -> HRESULT,
     acquire: unsafe extern "system" fn(*mut IDirectInputDevice8W) -> HRESULT,
     unacquire: unsafe extern "system" fn(*mut IDirectInputDevice8W) -> HRESULT,
     get_device_state:
@@ -167,13 +196,17 @@ struct IDirectInputDevice8WVtbl {
     poll: unsafe extern "system" fn(*mut IDirectInputDevice8W) -> HRESULT,
 }
 
-struct StandaloneContext {
-    module: HMODULE,
-    di: *mut IDirectInput8W,
+struct StandaloneSlot {
     dev: *mut IDirectInputDevice8W,
     profile: MappingProfile,
     packet_number: u32,
     last_gamepad: XInputGamepad,
+}
+
+struct StandaloneContext {
+    module: HMODULE,
+    di: *mut IDirectInput8W,
+    slots: Vec<StandaloneSlot>,
 }
 
 // SAFETY: Standalone DirectInput device handles are guarded by a `Mutex` and never aliased.
@@ -181,11 +214,13 @@ unsafe impl Send for StandaloneContext {}
 
 impl Drop for StandaloneContext {
     fn drop(&mut self) {
-        // SAFETY: Releases owned DirectInput device, DirectInput8 object, and `dinput8.dll`.
+        // SAFETY: Releases owned DirectInput devices, DirectInput8 object, and `dinput8.dll`.
         unsafe {
-            if !self.dev.is_null() {
-                let _ = ((*(*self.dev).lp_vtbl).unacquire)(self.dev);
-                ((*(*self.dev).lp_vtbl).release)(self.dev);
+            for s in &self.slots {
+                if !s.dev.is_null() {
+                    let _ = ((*(*s.dev).lp_vtbl).unacquire)(s.dev);
+                    ((*(*s.dev).lp_vtbl).release)(s.dev);
+                }
             }
             if !self.di.is_null() {
                 ((*(*self.di).lp_vtbl).release)(self.di);
@@ -220,7 +255,7 @@ fn find_local_profile(self_module: HMODULE) -> Option<MappingProfile> {
     None
 }
 
-unsafe extern "system" fn enum_first_cb(
+unsafe extern "system" fn enum_all_cb(
     lpddi: *const DIDEVICEINSTANCEW,
     pv_ref: *mut c_void,
 ) -> BOOL {
@@ -279,8 +314,57 @@ fn build_objects() -> Vec<DIOBJECTDATAFORMAT> {
     objs
 }
 
+fn configure_standalone_device(
+    dev: *mut IDirectInputDevice8W,
+    objects: &mut [DIOBJECTDATAFORMAT],
+) -> bool {
+    let fmt = DIDATAFORMAT {
+        dwSize: size_of::<DIDATAFORMAT>() as DWORD,
+        dwObjSize: size_of::<DIOBJECTDATAFORMAT>() as DWORD,
+        dwFlags: DIDF_ABSAXIS,
+        dwDataSize: size_of::<DIJOYSTATE2>() as DWORD,
+        dwNumObjs: objects.len() as DWORD,
+        rgodf: objects.as_mut_ptr(),
+    };
+    let range_prop = DIPROPRANGE {
+        diph: DIPROPHEADER {
+            dwSize: size_of::<DIPROPRANGE>() as DWORD,
+            dwHeaderSize: size_of::<DIPROPHEADER>() as DWORD,
+            dwObj: 0,
+            dwHow: DIPH_DEVICE,
+        },
+        lMin: -32768,
+        lMax: 32767,
+    };
+    let dz_prop = DIPROPDWORD {
+        diph: DIPROPHEADER {
+            dwSize: size_of::<DIPROPDWORD>() as DWORD,
+            dwHeaderSize: size_of::<DIPROPHEADER>() as DWORD,
+            dwObj: 0,
+            dwHow: DIPH_DEVICE,
+        },
+        dwData: 0,
+    };
+    // SAFETY: Configures `DIJOYSTATE2` format, -32768..32767 range, zero driver deadzone, non-exclusive background mode, and acquires device.
+    unsafe {
+        let df = ((*(*dev).lp_vtbl).set_data_format)(dev, &fmt);
+        if df < 0 {
+            return false;
+        }
+        let _ = ((*(*dev).lp_vtbl).set_cooperative_level)(
+            dev,
+            std::ptr::null_mut(),
+            DISCL_NONEXCLUSIVE | DISCL_BACKGROUND,
+        );
+        let _ = ((*(*dev).lp_vtbl).set_property)(dev, DIPROP_DEADZONE, &dz_prop.diph);
+        let _ = ((*(*dev).lp_vtbl).set_property)(dev, DIPROP_RANGE, &range_prop.diph);
+        let _ = ((*(*dev).lp_vtbl).acquire)(dev);
+        true
+    }
+}
+
 fn init_standalone(self_module: HMODULE) -> Option<StandaloneContext> {
-    let profile = find_local_profile(self_module)?;
+    let local_profile = find_local_profile(self_module)?;
     let dll_name = to_wide_null("dinput8.dll");
     // SAFETY: Loads system `dinput8.dll` for standalone fallback mode.
     let module = unsafe { LoadLibraryW(dll_name.as_ptr()) };
@@ -327,7 +411,7 @@ fn init_standalone(self_module: HMODULE) -> Option<StandaloneContext> {
         ((*(*di).lp_vtbl).enum_devices)(
             di,
             DI8DEVCLASS_GAMECTRL,
-            enum_first_cb,
+            enum_all_cb,
             (&raw mut found).cast::<c_void>(),
             DIEDFL_ATTACHEDONLY,
         )
@@ -341,81 +425,81 @@ fn init_standalone(self_module: HMODULE) -> Option<StandaloneContext> {
         return None;
     }
 
-    let chosen = found
-        .iter()
-        .find(|inst| {
-            let pid = ((inst.guidProduct.data1 >> 16) & 0xFFFF) as u16;
-            let vid = (inst.guidProduct.data1 & 0xFFFF) as u16;
-            vid == profile.device_vid && pid == profile.device_pid
-        })
-        .unwrap_or(&found[0]);
-
-    let mut dev: *mut IDirectInputDevice8W = std::ptr::null_mut();
-    // SAFETY: Creates `IDirectInputDevice8W` for the chosen controller.
-    let cr = unsafe {
-        ((*(*di).lp_vtbl).create_device)(di, &chosen.guidInstance, &mut dev, std::ptr::null_mut())
-    };
-    if cr < 0 || dev.is_null() {
-        // SAFETY: Cleanup `di` and `module`.
-        unsafe {
-            ((*(*di).lp_vtbl).release)(di);
-            FreeLibrary(module);
-        }
-        return None;
-    }
-
     let mut objects = build_objects();
-    let fmt = DIDATAFORMAT {
-        dwSize: size_of::<DIDATAFORMAT>() as DWORD,
-        dwObjSize: size_of::<DIOBJECTDATAFORMAT>() as DWORD,
-        dwFlags: DIDF_ABSAXIS,
-        dwDataSize: size_of::<DIJOYSTATE2>() as DWORD,
-        dwNumObjs: objects.len() as DWORD,
-        rgodf: objects.as_mut_ptr(),
-    };
-    // SAFETY: Configures `DIJOYSTATE2` format, non-exclusive background mode, and acquires device.
-    let setup_ok = unsafe {
-        let df = ((*(*dev).lp_vtbl).set_data_format)(dev, &fmt);
-        let _ = ((*(*dev).lp_vtbl).set_cooperative_level)(
+    let mut slots = Vec::with_capacity(found.len().min(MAX_SLOTS));
+    for inst in found.into_iter().take(MAX_SLOTS) {
+        let mut dev: *mut IDirectInputDevice8W = std::ptr::null_mut();
+        // SAFETY: Creates `IDirectInputDevice8W` for each attached controller.
+        let cr = unsafe {
+            ((*(*di).lp_vtbl).create_device)(di, &inst.guidInstance, &mut dev, std::ptr::null_mut())
+        };
+        if cr < 0 || dev.is_null() {
+            continue;
+        }
+        if !configure_standalone_device(dev, &mut objects) {
+            // SAFETY: Cleanup failed device handle.
+            unsafe {
+                ((*(*dev).lp_vtbl).release)(dev);
+            }
+            continue;
+        }
+        let pid = ((inst.guidProduct.data1 >> 16) & 0xFFFF) as u16;
+        let vid = (inst.guidProduct.data1 & 0xFFFF) as u16;
+        let name = from_wide_null(&inst.tszInstanceName);
+        let profile = if (local_profile.device_vid == 0 && local_profile.device_pid == 0)
+            || (local_profile.device_vid == vid && local_profile.device_pid == pid)
+        {
+            local_profile.clone()
+        } else {
+            MappingProfile::for_device(&DeviceInfo {
+                id: String::new(),
+                name,
+                vid,
+                pid,
+                guid: String::new(),
+                button_count: 12,
+                axis_count: 4,
+                pov_count: 1,
+                supports_ff: false,
+                status: DeviceStatus::Connected,
+            })
+        };
+        slots.push(StandaloneSlot {
             dev,
-            std::ptr::null_mut(),
-            DISCL_NONEXCLUSIVE | DISCL_BACKGROUND,
-        );
-        let _ = ((*(*dev).lp_vtbl).acquire)(dev);
-        df >= 0
-    };
-    if !setup_ok {
-        // SAFETY: Cleanup `dev`, `di`, and `module`.
+            profile,
+            packet_number: 0,
+            last_gamepad: XInputGamepad::default(),
+        });
+    }
+
+    if slots.is_empty() {
+        // SAFETY: Cleanup `di` and `module` when no device opened.
         unsafe {
-            ((*(*dev).lp_vtbl).release)(dev);
             ((*(*di).lp_vtbl).release)(di);
             FreeLibrary(module);
         }
         return None;
     }
 
-    Some(StandaloneContext {
-        module,
-        di,
-        dev,
-        profile,
-        packet_number: 0,
-        last_gamepad: XInputGamepad::default(),
-    })
+    Some(StandaloneContext { module, di, slots })
 }
 
-pub fn read_standalone_slot0(self_module: HMODULE) -> Option<XInputState> {
+pub fn read_standalone_slot(self_module: HMODULE, slot_index: usize) -> Option<XInputState> {
+    if slot_index >= MAX_SLOTS {
+        return None;
+    }
     let lock = STANDALONE.get_or_init(|| Mutex::new(init_standalone(self_module)));
     let mut guard = lock.lock().ok()?;
     let ctx = guard.as_mut()?;
+    let slot = ctx.slots.get_mut(slot_index)?;
 
-    // SAFETY: `ctx.dev` is a valid acquired `IDirectInputDevice8W`.
-    let mut hr = unsafe { ((*(*ctx.dev).lp_vtbl).poll)(ctx.dev) };
+    // SAFETY: `slot.dev` is a valid acquired `IDirectInputDevice8W`.
+    let mut hr = unsafe { ((*(*slot.dev).lp_vtbl).poll)(slot.dev) };
     if hr == DIERR_INPUTLOST || hr == DIERR_NOTACQUIRED {
         // SAFETY: Re-acquire and re-poll.
         unsafe {
-            let _ = ((*(*ctx.dev).lp_vtbl).acquire)(ctx.dev);
-            hr = ((*(*ctx.dev).lp_vtbl).poll)(ctx.dev);
+            let _ = ((*(*slot.dev).lp_vtbl).acquire)(slot.dev);
+            hr = ((*(*slot.dev).lp_vtbl).poll)(slot.dev);
         }
     }
     if hr < 0 {
@@ -426,8 +510,8 @@ pub fn read_standalone_slot0(self_module: HMODULE) -> Option<XInputState> {
     let mut joy: DIJOYSTATE2 = unsafe { std::mem::zeroed() };
     // SAFETY: Passes valid size and pointer.
     let gds = unsafe {
-        ((*(*ctx.dev).lp_vtbl).get_device_state)(
-            ctx.dev,
+        ((*(*slot.dev).lp_vtbl).get_device_state)(
+            slot.dev,
             size_of::<DIJOYSTATE2>() as DWORD,
             (&raw mut joy).cast::<c_void>(),
         )
@@ -461,21 +545,25 @@ pub fn read_standalone_slot0(self_module: HMODULE) -> Option<XInputState> {
         *dst = (src & 0x80) != 0;
     }
 
-    ctx.profile.calibration.apply(&mut raw);
-    let mapped = map_input(&raw, &ctx.profile);
+    slot.profile.calibration.apply(&mut raw);
+    let mapped = map_input(&raw, &slot.profile);
     let gp = XInputGamepad::from(&mapped);
-    if gp != ctx.last_gamepad || ctx.packet_number == 0 {
-        ctx.last_gamepad = gp;
-        ctx.packet_number = ctx.packet_number.wrapping_add(1).max(1);
+    if gp != slot.last_gamepad || slot.packet_number == 0 {
+        slot.last_gamepad = gp;
+        slot.packet_number = slot.packet_number.wrapping_add(1).max(1);
     }
 
     Some(XInputState {
-        dw_packet_number: ctx.packet_number,
+        dw_packet_number: slot.packet_number,
         gamepad: gp,
     })
 }
 
-pub fn has_standalone_profile(self_module: HMODULE) -> bool {
+pub fn has_standalone_slot(self_module: HMODULE, slot_index: usize) -> bool {
+    if slot_index >= MAX_SLOTS {
+        return false;
+    }
     let lock = STANDALONE.get_or_init(|| Mutex::new(init_standalone(self_module)));
-    lock.lock().is_ok_and(|g| g.is_some())
+    lock.lock()
+        .is_ok_and(|g| g.as_ref().is_some_and(|ctx| slot_index < ctx.slots.len()))
 }

@@ -4,9 +4,10 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use padbridge_core::calibration::DeviceCalibration;
 use padbridge_core::config::find_matching_profile;
 use padbridge_core::mapping::{MappingProfile, map_input};
-use padbridge_core::state::{DeviceInfo, DeviceStatus};
+use padbridge_core::state::{DeviceInfo, DeviceStatus, RawInputState};
 use padbridge_ffi::{SharedXInputMemory, current_process_id, tick_count_ms};
 use padbridge_input::{DirectInputManager, PollRate};
 use padbridge_xinput::XInputGamepad;
@@ -48,10 +49,16 @@ impl Default for MapperTelemetry {
     }
 }
 
+type CalibrateRequest = (usize, mpsc::SyncSender<Option<DeviceCalibration>>);
+
 struct SharedMapperState {
     poll_rate: PollRate,
     override_profile: Option<MappingProfile>,
     telemetry: MapperTelemetry,
+    devices: Vec<DeviceInfo>,
+    raw_states: Vec<RawInputState>,
+    force_refresh: bool,
+    calibrate_req: Option<CalibrateRequest>,
 }
 
 pub struct MapperService {
@@ -91,6 +98,10 @@ impl MapperService {
                 poll_hz: poll_rate.hz(),
                 ..Default::default()
             },
+            devices: Vec::new(),
+            raw_states: Vec::new(),
+            force_refresh: false,
+            calibrate_req: None,
         }));
 
         let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
@@ -147,6 +158,40 @@ impl MapperService {
         }
     }
 
+    pub fn request_refresh(&self) {
+        if let Ok(mut guard) = self.shared.lock() {
+            guard.force_refresh = true;
+        }
+    }
+
+    pub fn calibrate_center(&self, device_index: usize) -> Option<DeviceCalibration> {
+        let (tx, rx) = mpsc::sync_channel(1);
+        if let Ok(mut guard) = self.shared.lock() {
+            guard.calibrate_req = Some((device_index, tx));
+        } else {
+            return None;
+        }
+        rx.recv_timeout(Duration::from_millis(500)).ok().flatten()
+    }
+
+    pub fn devices(&self) -> Vec<DeviceInfo> {
+        match self.shared.lock() {
+            Ok(guard) => guard.devices.clone(),
+            Err(_) => Vec::new(),
+        }
+    }
+
+    pub fn raw_state(&self, device_index: usize) -> RawInputState {
+        match self.shared.lock() {
+            Ok(guard) => guard
+                .raw_states
+                .get(device_index)
+                .cloned()
+                .unwrap_or_default(),
+            Err(_) => RawInputState::default(),
+        }
+    }
+
     pub fn telemetry(&self) -> MapperTelemetry {
         match self.shared.lock() {
             Ok(guard) => guard.telemetry.clone(),
@@ -191,11 +236,10 @@ fn resolve_slot_profile(
         let same_guid = !dev.guid.is_empty()
             && !ovr.device_guid.is_empty()
             && ovr.device_guid.eq_ignore_ascii_case(&dev.guid);
-        let same_vid_pid = dev.vid != 0
-            && ovr.device_vid == dev.vid
-            && ovr.device_pid == dev.pid
-            && ovr.device_name.eq_ignore_ascii_case(&dev.name);
-        if same_guid || same_vid_pid {
+        let same_vid_pid = dev.vid != 0 && ovr.device_vid == dev.vid && ovr.device_pid == dev.pid;
+        let generic_unscoped =
+            ovr.device_vid == 0 && ovr.device_pid == 0 && ovr.device_guid.is_empty();
+        if same_guid || same_vid_pid || generic_unscoped {
             return ovr.clone();
         }
     }
@@ -265,6 +309,11 @@ fn run_mapper_loop(
 
     let mut mgr = DirectInputManager::new();
     let _ = mgr.refresh_devices(None);
+    let initial_devices = mgr.devices();
+    if let Ok(mut guard) = shared.lock() {
+        guard.raw_states = vec![RawInputState::default(); initial_devices.len()];
+        guard.devices = initial_devices.clone();
+    }
     shm.layout()
         .init_mapper(current_process_id(), tick_count_ms());
 
@@ -272,21 +321,40 @@ fn run_mapper_loop(
 
     let mut slot_guids: [Option<String>; SHARED_SLOT_COUNT] = [None, None, None, None];
     let mut last_rumble_seq = [0_u32; SHARED_SLOT_COUNT];
-    let mut last_refresh = Instant::now() - Duration::from_secs(2);
-    let mut cached_devices = mgr.devices();
+    let mut last_refresh = Instant::now();
+    let mut cached_devices = initial_devices;
     let mut cached_assignments = assign_devices_to_slots(&cached_devices, &mut slot_guids);
 
     while !stop_flag.load(Ordering::Acquire) && shm.layout().is_mapper_enabled() {
-        let (poll_rate, override_profile) = match shared.lock() {
-            Ok(guard) => (guard.poll_rate, guard.override_profile.clone()),
+        let (poll_rate, mut override_profile, force_refresh, cal_req) = match shared.lock() {
+            Ok(mut guard) => {
+                let fr = guard.force_refresh;
+                guard.force_refresh = false;
+                let cr = guard.calibrate_req.take();
+                (guard.poll_rate, guard.override_profile.clone(), fr, cr)
+            }
             Err(_) => break,
         };
 
-        if last_refresh.elapsed() >= Duration::from_secs(1) {
+        if force_refresh || last_refresh.elapsed() >= Duration::from_secs(2) {
             let _ = mgr.refresh_devices(None);
             cached_devices = mgr.devices();
             cached_assignments = assign_devices_to_slots(&cached_devices, &mut slot_guids);
             last_refresh = Instant::now();
+        }
+
+        if let Some((dev_idx, reply_tx)) = cal_req {
+            let _ = mgr.poll_device(dev_idx, None);
+            let res = if mgr.calibrate_center(dev_idx) {
+                let cal = mgr.calibration(dev_idx);
+                if let (Some(c), Some(ovr)) = (cal, override_profile.as_mut()) {
+                    ovr.calibration = c;
+                }
+                cal
+            } else {
+                None
+            };
+            let _ = reply_tx.send(res);
         }
 
         let now_ms = tick_count_ms();
@@ -297,6 +365,15 @@ fn run_mapper_loop(
                 ..Default::default()
             });
         let mut new_event: Option<String> = None;
+        let mut latest_raws = vec![RawInputState::default(); cached_devices.len()];
+
+        for (dev_idx, dev) in cached_devices.iter().enumerate() {
+            if dev.status == DeviceStatus::Connected {
+                let profile = resolve_slot_profile(&profiles_dir, dev, override_profile.as_ref());
+                mgr.set_calibration(dev_idx, profile.calibration);
+                latest_raws[dev_idx] = mgr.poll_device(dev_idx, None);
+            }
+        }
 
         for slot_idx in 0..SHARED_SLOT_COUNT {
             let mut slot_tel = MapperSlotTelemetry {
@@ -309,11 +386,11 @@ fn run_mapper_loop(
 
             if let Some(dev_idx) = cached_assignments[slot_idx]
                 && let Some(dev) = cached_devices.get(dev_idx)
+                && dev.status == DeviceStatus::Connected
             {
                 let profile = resolve_slot_profile(&profiles_dir, dev, override_profile.as_ref());
-                mgr.set_calibration(dev_idx, profile.calibration);
-                let raw = mgr.poll_device(dev_idx, None);
-                let mapped = map_input(&raw, &profile);
+                let raw = &latest_raws[dev_idx];
+                let mapped = map_input(raw, &profile);
                 let xi = XInputGamepad::from(&mapped);
                 let pkt =
                     shm.layout()
@@ -366,6 +443,8 @@ fn run_mapper_loop(
             guard.telemetry.poll_hz = poll_rate.hz();
             guard.telemetry.active_slots = active_slots;
             guard.telemetry.slots = next_slots;
+            guard.devices = cached_devices.clone();
+            guard.raw_states = latest_raws;
             if let Some(ev) = new_event {
                 guard.telemetry.last_event = ev;
             }
@@ -388,8 +467,13 @@ mod tests {
 
     use super::*;
 
+    // DirectInput8 per-process HID device handles must not be opened concurrently across
+    // parallel test threads in the same test runner process.
+    static DINPUT_TEST_MUTEX: Mutex<()> = Mutex::new(());
+
     #[test]
     fn mapper_service_publishes_state_and_receives_rumble_over_shm() {
+        let _lock = DINPUT_TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
         let shm_name = format!("Local\\PadBridgeMapperTest_{}", current_process_id());
         let service = MapperService::start_with_shm_name(
             shm_name.clone(),
@@ -434,6 +518,7 @@ mod tests {
 
     #[test]
     fn measure_input_to_shared_memory_p95_latency_and_dual_slots() {
+        let _lock = DINPUT_TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
         let shm_name = format!("Local\\PadBridgeNfr1Test_{}", current_process_id());
         let shm = SharedXInputMemory::create_or_open(&shm_name).expect("create shm");
         let mut mgr = DirectInputManager::new();

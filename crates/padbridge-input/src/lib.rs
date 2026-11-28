@@ -64,18 +64,20 @@ impl HotplugSummary {
 struct ManagedDevice {
     instance_guid: DeviceGuid,
     info: DeviceInfo,
-    device: Option<DirectInputDevice>,
+    // Drop `ff_effect` BEFORE `device` so COM effect is released while device is still valid.
     ff_effect: Option<DirectInputEffect>,
+    device: Option<DirectInputDevice>,
     calibration: DeviceCalibration,
     last_raw_uncalibrated: RawInputState,
     last_state: RawInputState,
 }
 
 pub struct DirectInputManager {
+    // Drop `slots` (`IDirectInputDevice8W`) BEFORE `di` (`IDirectInput8W`)!
+    slots: Vec<ManagedDevice>,
     di: Option<DirectInput8>,
     init_error: Option<String>,
     dinput8_available: bool,
-    slots: Vec<ManagedDevice>,
     poll_rate: PollRate,
 }
 
@@ -354,11 +356,14 @@ fn configure_device_handle(
     dev: &DirectInputDevice,
     window: Option<&WindowHandle>,
 ) -> Option<DeviceCalibration> {
-    if let Some(win) = window {
-        // FR-IN-5: foreground non-exclusive allows app and games to read concurrently.
+    // Non-exclusive background keeps input flowing during calibration, dialogs, and fullscreen games;
+    // falls back to foreground non-exclusive if the driver requires an HWND.
+    if dev
+        .set_cooperative_level(None, DISCL_NONEXCLUSIVE | DISCL_BACKGROUND)
+        .is_err()
+        && let Some(win) = window
+    {
         let _ = dev.set_cooperative_level(Some(win), DISCL_NONEXCLUSIVE | DISCL_FOREGROUND);
-    } else {
-        let _ = dev.set_cooperative_level(None, DISCL_NONEXCLUSIVE | DISCL_BACKGROUND);
     }
     let _ = dev.set_deadzone(0);
     let cal = if dev.set_axis_range(-32768, 32767).is_ok() {

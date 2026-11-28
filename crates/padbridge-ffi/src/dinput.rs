@@ -3,12 +3,10 @@
 use std::ffi::c_void;
 use std::fmt;
 use std::marker::PhantomData;
-use std::rc::Rc;
 
 use crate::raw::{
-    BOOL, BYTE, DWORD, FreeLibrary, GUID, GetModuleHandleW, GetProcAddress, HINSTANCE, HMODULE,
-    HRESULT, HWND, LONG, LoadLibraryW, MAX_PATH, ULONG, WORD, format_guid, from_wide_null,
-    to_wide_null,
+    BOOL, BYTE, DWORD, FreeLibrary, GUID, GetModuleHandleW, GetProcAddress, HINSTANCE, HRESULT,
+    HWND, LONG, LoadLibraryW, MAX_PATH, ULONG, WORD, format_guid, from_wide_null, to_wide_null,
 };
 use crate::window::WindowHandle;
 
@@ -646,66 +644,68 @@ impl Default for RawJoyState2 {
 }
 
 struct DInputLibrary {
-    module: HMODULE,
     create_fn: DirectInput8CreateFn,
 }
 
+static DINPUT_LIB: std::sync::OnceLock<Result<DInputLibrary, DirectInputError>> =
+    std::sync::OnceLock::new();
+
 impl DInputLibrary {
-    fn load() -> Result<Self, DirectInputError> {
-        let wide = to_wide_null("dinput8.dll");
-        // SAFETY: `wide` is a null-terminated UTF-16 DLL name; paired with `FreeLibrary` in `Drop`.
-        let module = unsafe { LoadLibraryW(wide.as_ptr()) };
-        if module.is_null() {
-            return Err(DirectInputError::new(
-                "LoadLibraryW(dinput8.dll)",
-                0x8007_007Eu32 as i32,
-            ));
-        }
+    fn get() -> Result<&'static Self, DirectInputError> {
+        DINPUT_LIB
+            .get_or_init(|| {
+                let wide = to_wide_null("dinput8.dll");
+                // SAFETY: `wide` is a null-terminated UTF-16 DLL name; kept loaded for process lifetime.
+                let module = unsafe { LoadLibraryW(wide.as_ptr()) };
+                if module.is_null() {
+                    return Err(DirectInputError::new(
+                        "LoadLibraryW(dinput8.dll)",
+                        0x8007_007Eu32 as i32,
+                    ));
+                }
 
-        // SAFETY: `c"DirectInput8Create"` is a valid null-terminated ASCII export name.
-        let proc = unsafe { GetProcAddress(module, c"DirectInput8Create".as_ptr().cast::<u8>()) };
-        if proc.is_null() {
-            // SAFETY: Clean up loaded module before returning error.
-            unsafe {
-                FreeLibrary(module);
-            }
-            return Err(DirectInputError::new(
-                "GetProcAddress(DirectInput8Create)",
-                0x8007_007Fu32 as i32,
-            ));
-        }
+                // SAFETY: `c"DirectInput8Create"` is a valid null-terminated ASCII export name.
+                let proc =
+                    unsafe { GetProcAddress(module, c"DirectInput8Create".as_ptr().cast::<u8>()) };
+                if proc.is_null() {
+                    // SAFETY: Clean up loaded module before returning error.
+                    unsafe {
+                        FreeLibrary(module);
+                    }
+                    return Err(DirectInputError::new(
+                        "GetProcAddress(DirectInput8Create)",
+                        0x8007_007Fu32 as i32,
+                    ));
+                }
 
-        // SAFETY: `DirectInput8Create` in `dinput8.dll` has the exact `DirectInput8CreateFn` C ABI signature.
-        let create_fn: DirectInput8CreateFn = unsafe { std::mem::transmute(proc) };
-        Ok(Self { module, create_fn })
-    }
-}
-
-impl Drop for DInputLibrary {
-    fn drop(&mut self) {
-        if !self.module.is_null() {
-            // SAFETY: `self.module` was returned by `LoadLibraryW` and all COM objects holding `Arc<Self>` are already released.
-            unsafe {
-                FreeLibrary(self.module);
-            }
-        }
+                // SAFETY: `DirectInput8Create` in `dinput8.dll` has the exact `DirectInput8CreateFn` C ABI signature.
+                let create_fn: DirectInput8CreateFn = unsafe { std::mem::transmute(proc) };
+                Ok(Self { create_fn })
+            })
+            .as_ref()
+            .map_err(Clone::clone)
     }
 }
 
 pub fn is_dinput8_available() -> bool {
-    DInputLibrary::load().is_ok()
+    DInputLibrary::get().is_ok()
 }
+
+/// Process-wide serialization lock for `dinput8.dll` COM object creation and HID device enumeration
+/// (`DirectInput8Create`, `EnumDevices`, `CreateDevice`, `Release`) so concurrent UI + mapper threads
+/// never race inside `dinput8.dll`'s internal HID enumeration lock.
+static DINPUT_COM_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Safe wrapper over `IDirectInput8W`. Confined to the creating thread (`!Send`, `!Sync`).
 pub struct DirectInput8 {
-    _lib: Rc<DInputLibrary>,
     ptr: *mut IDirectInput8W,
     _not_send: PhantomData<*mut ()>,
 }
 
 impl DirectInput8 {
     pub fn new() -> Result<Self, DirectInputError> {
-        let lib = Rc::new(DInputLibrary::load()?);
+        let _guard = DINPUT_COM_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let lib = DInputLibrary::get()?;
         // SAFETY: `GetModuleHandleW(null)` retrieves the current process module handle.
         let hinst = unsafe { GetModuleHandleW(std::ptr::null()) };
         let mut raw_di: *mut c_void = std::ptr::null_mut();
@@ -725,7 +725,6 @@ impl DirectInput8 {
         }
 
         Ok(Self {
-            _lib: lib,
             ptr: raw_di.cast::<IDirectInput8W>(),
             _not_send: PhantomData,
         })
@@ -744,20 +743,23 @@ impl DirectInput8 {
         query_caps: bool,
     ) -> Result<Vec<EnumeratedDevice>, DirectInputError> {
         let mut raw_instances: Vec<DIDEVICEINSTANCEW> = Vec::new();
-        let vec_ptr = (&raw mut raw_instances).cast::<c_void>();
+        {
+            let _guard = DINPUT_COM_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let vec_ptr = (&raw mut raw_instances).cast::<c_void>();
 
-        // SAFETY: `self.ptr` is a valid `IDirectInput8W` pointer and `vec_ptr` outlives `EnumDevices`.
-        let hr = unsafe {
-            ((*(*self.ptr).lp_vtbl).EnumDevices)(
-                self.ptr,
-                DI8DEVCLASS_GAMECTRL,
-                enum_devices_cb,
-                vec_ptr,
-                DIEDFL_ATTACHEDONLY,
-            )
-        };
-        if hr < 0 {
-            return Err(DirectInputError::new("IDirectInput8W::EnumDevices", hr));
+            // SAFETY: `self.ptr` is a valid `IDirectInput8W` pointer and `vec_ptr` outlives `EnumDevices`.
+            let hr = unsafe {
+                ((*(*self.ptr).lp_vtbl).EnumDevices)(
+                    self.ptr,
+                    DI8DEVCLASS_GAMECTRL,
+                    enum_devices_cb,
+                    vec_ptr,
+                    DIEDFL_ATTACHEDONLY,
+                )
+            };
+            if hr < 0 {
+                return Err(DirectInputError::new("IDirectInput8W::EnumDevices", hr));
+            }
         }
 
         let mut devices = Vec::with_capacity(raw_instances.len());
@@ -807,6 +809,7 @@ impl DirectInput8 {
         &self,
         instance_guid: DeviceGuid,
     ) -> Result<DirectInputDevice, DirectInputError> {
+        let _guard = DINPUT_COM_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mut dev_ptr: *mut IDirectInputDevice8W = std::ptr::null_mut();
         // SAFETY: `self.ptr` is a valid `IDirectInput8W`; `CreateDevice` populates `dev_ptr`.
         let hr = unsafe {
@@ -822,7 +825,6 @@ impl DirectInput8 {
         }
 
         let device = DirectInputDevice {
-            _lib: Rc::clone(&self._lib),
             ptr: dev_ptr,
             _not_send: PhantomData,
         };
@@ -834,6 +836,7 @@ impl DirectInput8 {
 impl Drop for DirectInput8 {
     fn drop(&mut self) {
         if !self.ptr.is_null() {
+            let _guard = DINPUT_COM_LOCK.lock().unwrap_or_else(|e| e.into_inner());
             // SAFETY: `self.ptr` is an owned COM `IDirectInput8W` interface released once on drop.
             unsafe {
                 ((*(*self.ptr).lp_vtbl).Release)(self.ptr);
@@ -845,7 +848,6 @@ impl Drop for DirectInput8 {
 
 /// Safe wrapper over `IDirectInputDevice8W`. Confined to the creating thread (`!Send`, `!Sync`).
 pub struct DirectInputDevice {
-    _lib: Rc<DInputLibrary>,
     ptr: *mut IDirectInputDevice8W,
     _not_send: PhantomData<*mut ()>,
 }
@@ -1158,7 +1160,6 @@ impl DirectInputDevice {
         }
 
         Ok(DirectInputEffect {
-            _lib: Rc::clone(&self._lib),
             ptr: eff_ptr,
             _not_send: PhantomData,
         })
@@ -1175,7 +1176,6 @@ pub const fn scale_rumble_to_gain(left: u16, right: u16) -> u32 {
 
 /// Safe wrapper over `IDirectInputEffect`. Confined to the creating thread (`!Send`, `!Sync`).
 pub struct DirectInputEffect {
-    _lib: Rc<DInputLibrary>,
     ptr: *mut IDirectInputEffect,
     _not_send: PhantomData<*mut ()>,
 }
@@ -1257,6 +1257,7 @@ unsafe extern "system" fn enum_ff_axes_cb(
 impl Drop for DirectInputDevice {
     fn drop(&mut self) {
         if !self.ptr.is_null() {
+            let _guard = DINPUT_COM_LOCK.lock().unwrap_or_else(|e| e.into_inner());
             // SAFETY: `self.ptr` is an owned `IDirectInputDevice8W`; unacquire best-effort before `Release`.
             unsafe {
                 let _ = ((*(*self.ptr).lp_vtbl).Unacquire)(self.ptr);

@@ -38,6 +38,13 @@ pub const XINPUT_CAPS_FFB_SUPPORTED: WORD = 0x0001;
 pub const XINPUT_FLAG_GAMEPAD: DWORD = 0x0000_0001;
 pub const XUSER_MAX_COUNT: u32 = 4;
 
+pub const BATTERY_TYPE_WIRED: BYTE = 0x01;
+pub const BATTERY_LEVEL_FULL: BYTE = 0x03;
+
+pub const XBOX360_VID: WORD = 0x045E;
+pub const XBOX360_PID: WORD = 0x028E;
+pub const XBOX360_REV: WORD = 0x0114;
+
 #[repr(C)]
 #[derive(Copy, Clone, Default)]
 pub struct GUID {
@@ -55,6 +62,24 @@ pub struct XInputCapabilities {
     pub flags: WORD,
     pub gamepad: XInputGamepad,
     pub vibration: XInputVibration,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, Default)]
+pub struct XInputCapabilitiesEx {
+    pub capabilities: XInputCapabilities,
+    pub vendor_id: WORD,
+    pub product_id: WORD,
+    pub revision_id: WORD,
+    pub reserved: WORD,
+    pub unk: DWORD,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, Default)]
+pub struct XInputBatteryInformation {
+    pub battery_type: BYTE,
+    pub battery_level: BYTE,
 }
 
 pub fn to_wide_null(s: &str) -> Vec<u16> {
@@ -101,5 +126,7 @@ mod tests {
     #[test]
     fn xinput_capabilities_size_matches_sdk() {
         assert_eq!(size_of::<XInputCapabilities>(), 20);
+        assert_eq!(size_of::<XInputCapabilitiesEx>(), 32);
+        assert_eq!(size_of::<XInputBatteryInformation>(), 2);
     }
 }

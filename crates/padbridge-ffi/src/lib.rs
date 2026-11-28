@@ -6,7 +6,10 @@ pub mod shm;
 pub mod window;
 
 pub use canvas::{Canvas, Color, Rect, TextAlign};
-pub use dialog::{now_iso_timestamp, pick_folder_dialog, today_iso_date};
+pub use dialog::{
+    foreground_process_exe_path, now_iso_timestamp, pick_folder_dialog, pick_game_exe_dialog,
+    scan_new_process_exe_paths, today_iso_date,
+};
 pub use dinput::{
     DI8DEVCLASS_GAMECTRL, DIEDFL_ATTACHEDONLY, DIRECTINPUT_VERSION, DISCL_BACKGROUND,
     DISCL_EXCLUSIVE, DISCL_FOREGROUND, DISCL_NONEXCLUSIVE, DeviceCapabilities, DeviceGuid,

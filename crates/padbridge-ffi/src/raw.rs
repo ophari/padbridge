@@ -286,6 +286,55 @@ pub const fn get_y_lparam(lp: LPARAM) -> i32 {
 pub const BIF_RETURNONLYFSDIRS: UINT = 0x0000_0001;
 pub const BIF_NEWDIALOGSTYLE: UINT = 0x0000_0040;
 
+pub const OFN_FILEMUSTEXIST: DWORD = 0x0000_1000;
+pub const OFN_PATHMUSTEXIST: DWORD = 0x0000_0800;
+pub const OFN_NOCHANGEDIR: DWORD = 0x0000_0008;
+pub const OFN_EXPLORER: DWORD = 0x0008_0000;
+
+pub const PROCESS_QUERY_LIMITED_INFORMATION: DWORD = 0x1000;
+pub const TH32CS_SNAPPROCESS: DWORD = 0x0000_0002;
+
+#[repr(C)]
+pub struct PROCESSENTRY32W {
+    pub dwSize: DWORD,
+    pub cntUsage: DWORD,
+    pub th32ProcessID: DWORD,
+    pub th32DefaultHeapID: usize,
+    pub th32ModuleID: DWORD,
+    pub cntThreads: DWORD,
+    pub th32ParentProcessID: DWORD,
+    pub pcPriClassBase: LONG,
+    pub dwFlags: DWORD,
+    pub szExeFile: [u16; MAX_PATH],
+}
+
+#[repr(C)]
+pub struct OPENFILENAMEW {
+    pub lStructSize: DWORD,
+    pub hwndOwner: HWND,
+    pub hInstance: HINSTANCE,
+    pub lpstrFilter: *const u16,
+    pub lpstrCustomFilter: *mut u16,
+    pub nMaxCustFilter: DWORD,
+    pub nFilterIndex: DWORD,
+    pub lpstrFile: *mut u16,
+    pub nMaxFile: DWORD,
+    pub lpstrFileTitle: *mut u16,
+    pub nMaxFileTitle: DWORD,
+    pub lpstrInitialDir: *const u16,
+    pub lpstrTitle: *const u16,
+    pub Flags: DWORD,
+    pub nFileOffset: WORD,
+    pub nFileExtension: WORD,
+    pub lpstrDefExt: *const u16,
+    pub lCustData: LPARAM,
+    pub lpfnHook: *const c_void,
+    pub lpTemplateName: *const u16,
+    pub pvReserved: *mut c_void,
+    pub dwReserved: DWORD,
+    pub FlagsEx: DWORD,
+}
+
 #[repr(C)]
 #[derive(Copy, Clone, Default)]
 pub struct SYSTEMTIME {
@@ -342,6 +391,16 @@ unsafe extern "system" {
     ) -> *mut c_void;
     pub fn UnmapViewOfFile(lpBaseAddress: *const c_void) -> BOOL;
     pub fn CloseHandle(hObject: HANDLE) -> BOOL;
+    pub fn OpenProcess(dwDesiredAccess: DWORD, bInheritHandle: BOOL, dwProcessId: DWORD) -> HANDLE;
+    pub fn QueryFullProcessImageNameW(
+        hProcess: HANDLE,
+        dwFlags: DWORD,
+        lpExeName: *mut u16,
+        lpdwSize: *mut DWORD,
+    ) -> BOOL;
+    pub fn CreateToolhelp32Snapshot(dwFlags: DWORD, th32ProcessID: DWORD) -> HANDLE;
+    pub fn Process32FirstW(hSnapshot: HANDLE, lppe: *mut PROCESSENTRY32W) -> BOOL;
+    pub fn Process32NextW(hSnapshot: HANDLE, lppe: *mut PROCESSENTRY32W) -> BOOL;
 }
 
 #[link(name = "user32")]
@@ -417,6 +476,8 @@ unsafe extern "system" {
     ) -> BOOL;
     pub fn DestroyMenu(hMenu: HMENU) -> BOOL;
     pub fn GetCursorPos(lpPoint: *mut POINT) -> BOOL;
+    pub fn GetForegroundWindow() -> HWND;
+    pub fn GetWindowThreadProcessId(hWnd: HWND, lpdwProcessId: *mut DWORD) -> DWORD;
 }
 
 #[link(name = "gdi32")]
@@ -484,6 +545,11 @@ unsafe extern "system" {
     pub fn CoTaskMemFree(pv: *mut c_void);
 }
 
+#[link(name = "comdlg32")]
+unsafe extern "system" {
+    pub fn GetOpenFileNameW(lpofn: *mut OPENFILENAMEW) -> BOOL;
+}
+
 #[cfg(test)]
 mod tests {
     use core::mem::size_of;
@@ -497,5 +563,7 @@ mod tests {
         assert_eq!(size_of::<WNDCLASSEXW>(), 80);
         assert_eq!(size_of::<PAINTSTRUCT>(), 72);
         assert_eq!(size_of::<MSG>(), 48);
+        assert_eq!(size_of::<OPENFILENAMEW>(), 152);
+        assert_eq!(size_of::<PROCESSENTRY32W>(), 568);
     }
 }
