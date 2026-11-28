@@ -15,12 +15,15 @@ use crate::mapper::MapperTelemetry;
 pub enum ScreenTab {
     Devices,
     Calibrate,
+    #[allow(dead_code)] // Opened from inside the repair flow (B5), not from the tab bar.
     Mapping,
     Games,
 }
 
 impl ScreenTab {
-    pub const ALL: [Self; 4] = [Self::Devices, Self::Calibrate, Self::Mapping, Self::Games];
+    /// Only primary tabs are rendered in the top tab bar (`Calibrate` and `Mapping` are
+    /// secondary repair screens opened from inside the repair flow, not from the tab bar).
+    pub const ALL: [Self; 2] = [Self::Devices, Self::Games];
 
     pub const fn label(self) -> &'static str {
         match self {
@@ -31,12 +34,16 @@ impl ScreenTab {
         }
     }
 
+    /// Reads `PADBRIDGE_START_TAB` (`devices` or `games`).
+    /// Note: `calibrate`, `mapping`, and `diagnostics` are no longer supported as start tabs.
     pub fn from_env() -> Option<Self> {
         let val = std::env::var("PADBRIDGE_START_TAB").ok()?;
+        Self::parse_env_tab(&val)
+    }
+
+    pub(crate) fn parse_env_tab(val: &str) -> Option<Self> {
         match val.to_ascii_lowercase().as_str() {
             "devices" => Some(Self::Devices),
-            "calibrate" | "test" => Some(Self::Calibrate),
-            "mapping" | "map" => Some(Self::Mapping),
             "games" => Some(Self::Games),
             _ => None,
         }
@@ -341,5 +348,23 @@ impl AppState {
             .get(self.selected_device)
             .map(|d| d.name.as_str())
             .unwrap_or("No Controller Selected")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tab_bar_contains_only_devices_and_games() {
+        assert_eq!(ScreenTab::ALL, [ScreenTab::Devices, ScreenTab::Games]);
+        assert_eq!(
+            ScreenTab::parse_env_tab("devices"),
+            Some(ScreenTab::Devices)
+        );
+        assert_eq!(ScreenTab::parse_env_tab("games"), Some(ScreenTab::Games));
+        assert_eq!(ScreenTab::parse_env_tab("calibrate"), None);
+        assert_eq!(ScreenTab::parse_env_tab("mapping"), None);
+        assert_eq!(ScreenTab::parse_env_tab("diagnostics"), None);
     }
 }

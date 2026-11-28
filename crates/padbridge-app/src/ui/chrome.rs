@@ -64,7 +64,9 @@ pub fn draw_header(ctx: &mut UiCtx<'_, '_>, state: &AppState) {
     let mut cx = nav_x + 4;
     for (tab, tw) in ScreenTab::ALL.iter().zip(tab_widths.iter()) {
         let item_rect = Rect::new(cx, 16, *tw, 32);
-        let active = state.tab == *tab;
+        let active = state.tab == *tab
+            || (*tab == ScreenTab::Devices
+                && matches!(state.tab, ScreenTab::Calibrate | ScreenTab::Mapping));
         let hovered = ctx.is_hovered(item_rect);
         if active {
             ctx.canvas
