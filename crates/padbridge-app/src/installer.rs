@@ -253,10 +253,12 @@ fn build_game_entry(
     GameEntry {
         name: game_name,
         folder_path: req.folder.display().to_string(),
+        exe_path: Some(req.exe_path.display().to_string()),
         arch: req.arch.as_str().to_string(),
         dll_name: primary_label,
         installed_date: req.installed_date.to_string(),
         installed_files: copied_dlls,
+        has_anticheat: Some(has_anticheat_markers(req.folder)),
     }
 }
 

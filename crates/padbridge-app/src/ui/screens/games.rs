@@ -7,14 +7,14 @@ use crate::ui::components::{BadgeStyle, ButtonVariant, UiCtx};
 use crate::ui::state::{AppState, UiAction};
 use crate::ui::theme;
 
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GameRowView {
     pub key: String,
     pub name: String,
     pub folder_path: String,
     pub exe_path: String,
     pub arch: String,
-    pub has_anticheat: bool,
+    pub has_anticheat: Option<bool>,
     pub bridged: bool,
     pub dll_name: String,
 }
@@ -37,7 +37,7 @@ pub fn build_unified_games(state: &AppState) -> Vec<GameRowView> {
             folder_path: folder,
             exe_path: g.exe_path.to_string_lossy().to_string(),
             arch: g.arch.as_str().to_string(),
-            has_anticheat: g.has_anticheat,
+            has_anticheat: Some(g.has_anticheat),
             bridged: installed.is_some(),
             dll_name: installed
                 .map(|e| e.dll_name.clone())
@@ -55,9 +55,12 @@ pub fn build_unified_games(state: &AppState) -> Vec<GameRowView> {
             key,
             name: entry.name.clone(),
             folder_path: entry.folder_path.clone(),
-            exe_path: entry.folder_path.clone(),
+            exe_path: entry
+                .exe_path
+                .clone()
+                .unwrap_or_else(|| entry.folder_path.clone()),
             arch: entry.arch.clone(),
-            has_anticheat: false,
+            has_anticheat: entry.has_anticheat,
             bridged: true,
             dll_name: entry.dll_name.clone(),
         });
@@ -118,8 +121,11 @@ pub fn draw(ctx: &mut UiCtx<'_, '_>, state: &AppState) {
     }
 
     let rows = build_unified_games(state);
-    let all_safe_enabled =
-        !rows.is_empty() && rows.iter().filter(|r| !r.has_anticheat).all(|r| r.bridged);
+    let all_safe_enabled = !rows.is_empty()
+        && rows
+            .iter()
+            .filter(|r| r.has_anticheat == Some(false))
+            .all(|r| r.bridged);
 
     // Section header + toolbar
     ctx.section_header(x, cur_y + 4, "Detected Games", Some(rows.len()));
@@ -209,12 +215,11 @@ fn draw_game_card(ctx: &mut UiCtx<'_, '_>, row: &GameRowView, expanded: bool, ca
     };
     ctx.card(card, theme::SURFACE_CONTAINER, border, theme::RADIUS_CARD);
 
-    let (icon_glyph, icon_bg, icon_fg) = if row.has_anticheat {
-        ("AC", theme::WARNING_CONTAINER, theme::ON_WARNING_CONTAINER)
-    } else if row.bridged {
-        ("OK", theme::SUCCESS_CONTAINER, theme::ON_SUCCESS_CONTAINER)
-    } else {
-        ("GM", theme::SURFACE_HIGH, theme::ON_SURFACE_VARIANT)
+    let (icon_glyph, icon_bg, icon_fg) = match row.has_anticheat {
+        Some(true) => ("AC", theme::WARNING_CONTAINER, theme::ON_WARNING_CONTAINER),
+        None => ("?", theme::WARNING_CONTAINER, theme::ON_WARNING_CONTAINER),
+        Some(false) if row.bridged => ("OK", theme::SUCCESS_CONTAINER, theme::ON_SUCCESS_CONTAINER),
+        Some(false) => ("GM", theme::SURFACE_HIGH, theme::ON_SURFACE_VARIANT),
     };
     ctx.icon_box(
         Rect::new(card.x + 16, card.y + 16, 42, 42),
@@ -237,15 +242,9 @@ fn draw_game_card(ctx: &mut UiCtx<'_, '_>, row: &GameRowView, expanded: bool, ca
     let arch_x = tx + name_w + 10;
     ctx.mono_badge(Rect::new(arch_x, card.y + 15, 44, 20), &row.arch);
 
-    let (status_lbl, status_style) = if row.has_anticheat {
-        ("Anti-Cheat", BadgeStyle::Warning)
-    } else if row.bridged {
-        ("Bridged", BadgeStyle::Success)
-    } else {
-        ("Disabled", BadgeStyle::Neutral)
-    };
+    let (status_lbl, status_w, status_style) = status_badge_spec(row.has_anticheat, row.bridged);
     ctx.badge_pill(
-        Rect::new(arch_x + 54, card.y + 14, 90, 22),
+        Rect::new(arch_x + 54, card.y + 14, status_w, 22),
         status_lbl,
         status_style,
         true,
@@ -298,6 +297,75 @@ fn draw_game_card(ctx: &mut UiCtx<'_, '_>, row: &GameRowView, expanded: bool, ca
             false,
             theme::ON_SURFACE_VARIANT,
             TextAlign::Left,
+        );
+    }
+}
+
+fn status_badge_spec(
+    has_anticheat: Option<bool>,
+    bridged: bool,
+) -> (&'static str, i32, BadgeStyle) {
+    match has_anticheat {
+        Some(true) => ("Anti-Cheat", 94, BadgeStyle::Warning),
+        None => ("AC: Tidak diketahui", 142, BadgeStyle::Warning),
+        Some(false) if bridged => ("Bridged", 86, BadgeStyle::Success),
+        Some(false) => ("Disabled", 86, BadgeStyle::Neutral),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use padbridge_core::game::GameEntry;
+
+    fn sample_entry(name: &str, exe: Option<&str>, ac: Option<bool>) -> GameEntry {
+        GameEntry {
+            name: name.to_string(),
+            folder_path: format!("C:\\Games\\{name}"),
+            exe_path: exe.map(str::to_string),
+            arch: "x64".to_string(),
+            dll_name: "xinput1_4.dll".to_string(),
+            installed_date: "2026-11-28".to_string(),
+            installed_files: vec!["xinput1_4.dll".to_string()],
+            has_anticheat: ac,
+        }
+    }
+
+    #[test]
+    fn installed_only_games_preserve_exe_path_and_anticheat_status() {
+        let mut state = AppState::new("profiles".into(), "padbridge.log".into());
+        state.installed_games = vec![
+            sample_entry("AcGame", Some("C:\\Games\\AcGame\\Ac.exe"), Some(true)),
+            sample_entry("LegacyGame", None, None),
+            sample_entry(
+                "SafeGame",
+                Some("C:\\Games\\SafeGame\\Safe.exe"),
+                Some(false),
+            ),
+        ];
+
+        let rows = build_unified_games(&state);
+        assert_eq!(rows.len(), 3);
+
+        assert_eq!(rows[0].exe_path, "C:\\Games\\AcGame\\Ac.exe");
+        assert_eq!(rows[0].has_anticheat, Some(true));
+        assert_eq!(
+            status_badge_spec(rows[0].has_anticheat, rows[0].bridged).0,
+            "Anti-Cheat"
+        );
+
+        assert_eq!(rows[1].exe_path, "C:\\Games\\LegacyGame");
+        assert_eq!(rows[1].has_anticheat, None);
+        assert_eq!(
+            status_badge_spec(rows[1].has_anticheat, rows[1].bridged).0,
+            "AC: Tidak diketahui"
+        );
+
+        assert_eq!(rows[2].exe_path, "C:\\Games\\SafeGame\\Safe.exe");
+        assert_eq!(rows[2].has_anticheat, Some(false));
+        assert_eq!(
+            status_badge_spec(rows[2].has_anticheat, rows[2].bridged).0,
+            "Bridged"
         );
     }
 }

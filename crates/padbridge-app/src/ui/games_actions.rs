@@ -82,7 +82,7 @@ pub fn toggle_game_by_key(state: &mut AppState, rt: &RuntimeHandle, key: &str) {
             }
         }
     } else {
-        if row.has_anticheat {
+        if row.has_anticheat == Some(true) {
             state.status_message = format!(
                 "Skipped '{}': anti-cheat detected (online anti-cheat games are blocked).",
                 row.name
