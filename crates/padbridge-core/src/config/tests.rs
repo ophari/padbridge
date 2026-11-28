@@ -188,3 +188,33 @@ fn save_and_find_matching_profile_works_and_is_portable() {
 
     let _ = fs::remove_dir_all(&temp_dir);
 }
+
+#[test]
+fn find_matching_profile_reports_corrupt_profile_warnings() {
+    let temp_dir =
+        std::env::temp_dir().join(format!("padbridge_corrupt_scan_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&temp_dir);
+    fs::create_dir_all(&temp_dir).unwrap();
+    fs::write(temp_dir.join("broken.padbridge"), "schema = 999\n").unwrap();
+
+    let dev = DeviceInfo {
+        id: "dinput-1".to_string(),
+        name: "Twin USB Gamepad".to_string(),
+        vid: 0x0810,
+        pid: 0x0001,
+        guid: "{11111111-2222-3333-4444-555555555555}".to_string(),
+        button_count: 12,
+        axis_count: 4,
+        pov_count: 1,
+        supports_ff: false,
+        status: DeviceStatus::Connected,
+    };
+
+    let scan = find_matching_profile_with_warnings(&temp_dir, &dev);
+    assert!(scan.matched.is_none());
+    assert_eq!(scan.warnings.len(), 1);
+    assert_eq!(scan.warnings[0].line, 1);
+    assert!(scan.warnings[0].file.ends_with("broken.padbridge"));
+
+    let _ = fs::remove_dir_all(&temp_dir);
+}

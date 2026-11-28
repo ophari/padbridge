@@ -5,13 +5,15 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use padbridge_core::calibration::DeviceCalibration;
-use padbridge_core::config::find_matching_profile;
+use padbridge_core::config::find_matching_profile_with_warnings;
 use padbridge_core::mapping::{MappingProfile, map_input};
 use padbridge_core::state::{DeviceInfo, DeviceStatus, RawInputState};
 use padbridge_ffi::{SharedXInputMemory, current_process_id, tick_count_ms};
 use padbridge_input::{DirectInputManager, PollRate};
 use padbridge_xinput::XInputGamepad;
 use padbridge_xinput::shm::{HEARTBEAT_STALE_MS, SHARED_MEMORY_NAME, SHARED_SLOT_COUNT};
+
+use crate::logger;
 
 #[allow(dead_code)]
 #[derive(Clone, Debug, Default)]
@@ -244,7 +246,11 @@ fn resolve_slot_profile(
         }
     }
 
-    if let Some((_, loaded)) = find_matching_profile(profiles_dir, dev) {
+    let scan = find_matching_profile_with_warnings(profiles_dir, dev);
+    for warn in &scan.warnings {
+        logger::log_warn(&format!("Mapper skipped corrupt profile: {warn}"));
+    }
+    if let Some((_, loaded)) = scan.matched {
         return loaded;
     }
 
@@ -308,7 +314,9 @@ fn run_mapper_loop(
     };
 
     let mut mgr = DirectInputManager::new();
-    let _ = mgr.refresh_devices(None);
+    if let Err(err) = mgr.refresh_devices(None) {
+        logger::log_warn(&format!("Mapper initial device refresh failed: {err}"));
+    }
     let initial_devices = mgr.devices();
     if let Ok(mut guard) = shared.lock() {
         guard.raw_states = vec![RawInputState::default(); initial_devices.len()];
@@ -343,7 +351,9 @@ fn run_mapper_loop(
 
         let mut recompute_profiles = override_profile != last_override;
         if force_refresh || last_refresh.elapsed() >= Duration::from_secs(2) {
-            let _ = mgr.refresh_devices(None);
+            if let Err(err) = mgr.refresh_devices(None) {
+                logger::log_warn(&format!("Mapper periodic device refresh failed: {err}"));
+            }
             cached_devices = mgr.devices();
             cached_assignments = assign_devices_to_slots(&cached_devices, &mut slot_guids);
             last_refresh = Instant::now();

@@ -40,8 +40,20 @@ pub fn profile_filename_for_device(dev: &DeviceInfo) -> String {
     }
 }
 
-pub fn find_matching_profile(dir: &Path, dev: &DeviceInfo) -> Option<(PathBuf, MappingProfile)> {
-    let entries = fs::read_dir(dir).ok()?;
+#[derive(Clone, Debug)]
+pub struct ProfileScanResult {
+    pub matched: Option<(PathBuf, MappingProfile)>,
+    pub warnings: Vec<ConfigError>,
+}
+
+pub fn find_matching_profile_with_warnings(dir: &Path, dev: &DeviceInfo) -> ProfileScanResult {
+    let mut warnings = Vec::new();
+    let Ok(entries) = fs::read_dir(dir) else {
+        return ProfileScanResult {
+            matched: None,
+            warnings,
+        };
+    };
     let mut best: Option<(u8, PathBuf, MappingProfile)> = None;
 
     for entry in entries.flatten() {
@@ -49,8 +61,12 @@ pub fn find_matching_profile(dir: &Path, dev: &DeviceInfo) -> Option<(PathBuf, M
         if path.extension().and_then(|s| s.to_str()) != Some("padbridge") {
             continue;
         }
-        let Ok(profile) = parse_profile_file(&path) else {
-            continue;
+        let profile = match parse_profile_file(&path) {
+            Ok(p) => p,
+            Err(err) => {
+                warnings.push(err);
+                continue;
+            }
         };
         let score = profile_match_score(&profile, dev);
         if score > 0 && best.as_ref().is_none_or(|(best_s, _, _)| score > *best_s) {
@@ -58,7 +74,14 @@ pub fn find_matching_profile(dir: &Path, dev: &DeviceInfo) -> Option<(PathBuf, M
         }
     }
 
-    best.map(|(_, path, profile)| (path, profile))
+    ProfileScanResult {
+        matched: best.map(|(_, path, profile)| (path, profile)),
+        warnings,
+    }
+}
+
+pub fn find_matching_profile(dir: &Path, dev: &DeviceInfo) -> Option<(PathBuf, MappingProfile)> {
+    find_matching_profile_with_warnings(dir, dev).matched
 }
 
 fn slugify_device_name(name: &str) -> String {
