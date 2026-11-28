@@ -328,10 +328,12 @@ fn install_multiple_proxy_sources(
     let entry = GameEntry {
         name: game_name,
         folder_path: folder.display().to_string(),
+        exe_path: Some(exe_path.display().to_string()),
         arch: arch.as_str().to_string(),
         dll_name: primary_label,
         installed_date: installed_date.to_string(),
         installed_files,
+        has_anticheat: Some(has_anticheat_markers(folder)),
     };
 
     let mut games = load_games_list(games_list_path).unwrap_or_default();
@@ -668,6 +670,8 @@ mod tests {
         .unwrap();
 
         assert_eq!(entry.arch, "x64");
+        assert_eq!(entry.exe_path, Some(exe_path.display().to_string()));
+        assert_eq!(entry.has_anticheat, Some(false));
         assert!(game_dir.join("xinput1_3.dll").is_file());
         assert!(game_dir.join("padbridge.padbridge").is_file());
         assert_eq!(load_games_list(&games_list).unwrap().len(), 1);
