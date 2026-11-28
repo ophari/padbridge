@@ -217,7 +217,7 @@ fn draw_dinput_devices_card(ctx: &mut UiCtx<'_, '_>, state: &AppState, card: Rec
     }
 
     let row_h = 28;
-    for (idx, dev) in state.devices.iter().take(3).enumerate() {
+    for (idx, dev) in state.devices.iter().take(4).enumerate() {
         let ry = card.y + 44 + idx as i32 * row_h;
         ctx.canvas.draw_text(
             Rect::new(card.x + 18, ry, 220, row_h),
@@ -249,7 +249,7 @@ fn draw_dinput_devices_card(ctx: &mut UiCtx<'_, '_>, state: &AppState, card: Rec
             BadgeStyle::Success,
             true,
         );
-        if idx + 1 < state.devices.len().min(3) {
+        if idx + 1 < state.devices.len().min(4) {
             ctx.divider(card.x + 18, ry + row_h - 1, card.w - 36);
         }
     }

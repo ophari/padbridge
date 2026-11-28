@@ -126,7 +126,7 @@ fn draw_summary_cards(ctx: &mut UiCtx<'_, '_>, state: &AppState, x: i32, y: i32,
     );
     ctx.canvas.draw_text(
         Rect::new(c2.x + 18, c2.y + 60, c2.w - 36, 16),
-        "Click poll rate to cycle 125 / 250 / 500 Hz",
+        "Click poll rate to cycle 125 / 250 / 500 / 1000 Hz",
         12,
         false,
         theme::ON_SURFACE_VARIANT,

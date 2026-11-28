@@ -515,27 +515,33 @@ fn extract_vdf_kv(line: &str) -> Option<(&str, &str)> {
     Some((key, val))
 }
 
-fn find_steam_library_dirs() -> Vec<PathBuf> {
+// Steamworks Common Redistributables is a shared runtime package, not a playable game.
+const STEAMWORKS_COMMON_REDIST_APPID: &str = "228980";
+
+fn steam_install_roots() -> Vec<PathBuf> {
     let mut roots = BTreeSet::new();
-    let candidates = [
-        r"C:\Program Files (x86)\Steam",
-        r"C:\Program Files\Steam",
-        r"C:\Steam",
-        r"D:\Steam",
-        r"D:\SteamLibrary",
-        r"E:\Steam",
-        r"E:\SteamLibrary",
-        r"F:\SteamLibrary",
-    ];
-    for c in candidates {
-        let p = PathBuf::from(c);
-        if p.join("steamapps").is_dir() {
-            roots.insert(p);
+    for var in ["ProgramFiles(x86)", "ProgramFiles"] {
+        if let Ok(base) = std::env::var(var) {
+            let candidate = PathBuf::from(base).join("Steam");
+            if candidate.join("steamapps").is_dir() {
+                roots.insert(candidate);
+            }
         }
     }
+    for fallback in [r"C:\Program Files (x86)\Steam", r"C:\Program Files\Steam"] {
+        let candidate = PathBuf::from(fallback);
+        if candidate.join("steamapps").is_dir() {
+            roots.insert(candidate);
+        }
+    }
+    roots.into_iter().collect()
+}
 
-    let initial: Vec<PathBuf> = roots.iter().cloned().collect();
-    for root in initial {
+fn find_steam_library_dirs() -> Vec<PathBuf> {
+    let mut roots = BTreeSet::new();
+    let base_roots = steam_install_roots();
+    for root in &base_roots {
+        roots.insert(root.clone());
         let vdf_path = root.join("steamapps").join("libraryfolders.vdf");
         if let Ok(text) = fs::read_to_string(vdf_path) {
             for line in text.lines() {
@@ -591,7 +597,7 @@ pub fn discover_installed_games() -> Vec<DiscoveredGame> {
                     }
                 }
             }
-            if appid == "228980"
+            if appid == STEAMWORKS_COMMON_REDIST_APPID
                 || installdir.is_empty()
                 || name.to_ascii_lowercase().contains("redistributable")
                 || name.to_ascii_lowercase().contains("proton")

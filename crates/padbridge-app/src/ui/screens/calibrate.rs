@@ -1,4 +1,4 @@
-use padbridge_ffi::{Rect, TextAlign};
+use padbridge_ffi::Rect;
 
 use crate::ui::components::{BadgeStyle, ButtonVariant, UiCtx};
 use crate::ui::gamepad;
@@ -108,7 +108,4 @@ pub fn draw(ctx: &mut UiCtx<'_, '_>, state: &AppState) {
 
     let canvas_h = (h - theme::FOOTER_H - 18 - canvas_y).max(360);
     gamepad::draw_interactive_gamepad(ctx, state, Rect::new(x, canvas_y, cw, canvas_h));
-
-    // Tiny subtle footer hint right above status bar only if needed (kept clean)
-    let _ = TextAlign::Left;
 }
