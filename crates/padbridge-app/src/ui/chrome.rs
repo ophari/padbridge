@@ -1,3 +1,4 @@
+use padbridge_core::state::DeviceStatus;
 use padbridge_ffi::{Rect, TextAlign};
 
 use crate::ui::components::{BadgeStyle, ButtonVariant, UiCtx};
@@ -38,10 +39,16 @@ pub fn draw_header(ctx: &mut UiCtx<'_, '_>, state: &AppState) {
         TextAlign::Left,
     );
 
-    let (pill_label, pill_w, pill_style) = if state.dinput_available {
-        ("Live Input", 92, BadgeStyle::Success)
+    let has_connected = state
+        .devices
+        .iter()
+        .any(|d| d.status == DeviceStatus::Connected);
+    let (pill_label, pill_w, pill_style) = if !state.dinput_available || !state.mapper_running {
+        ("Stik tidak terdeteksi", 148, BadgeStyle::Error)
+    } else if has_connected {
+        ("Siap main", 92, BadgeStyle::Success)
     } else {
-        ("No DirectInput", 116, BadgeStyle::Error)
+        ("Colok stik lo", 108, BadgeStyle::Neutral)
     };
     ctx.badge_pill(Rect::new(162, 20, pill_w, 24), pill_label, pill_style, true);
 
@@ -104,7 +111,7 @@ pub fn draw_header(ctx: &mut UiCtx<'_, '_>, state: &AppState) {
     // Right utility action: Hide to Tray
     ctx.button(
         Rect::new(w - 134, 15, 110, 34),
-        "Hide to Tray",
+        "Sembunyikan",
         ButtonVariant::Secondary,
         UiAction::HideToTray,
     );
@@ -119,26 +126,24 @@ pub fn draw_footer(ctx: &mut UiCtx<'_, '_>, state: &AppState) {
         .fill_rect(Rect::new(0, y, w, theme::FOOTER_H), theme::SURFACE_LOW);
     ctx.canvas.draw_line(0, y, w, y, theme::OUTLINE_VARIANT, 1);
 
-    let dot_color = if state.mapper_running {
-        theme::SUCCESS
+    let has_connected = state
+        .devices
+        .iter()
+        .any(|d| d.status == DeviceStatus::Connected);
+
+    let (dot_color, left_text) = if !state.dinput_available || !state.mapper_running {
+        (theme::ERROR, "Stik tidak terdeteksi")
+    } else if has_connected {
+        (theme::SUCCESS, "Siap main")
     } else {
-        theme::OUTLINE
+        (theme::OUTLINE, "Colok stik lo")
     };
     ctx.canvas
         .draw_ellipse(Rect::new(24, y + 16, 8, 8), Some(dot_color), None);
 
-    let left_text = if state.mapper_running {
-        format!(
-            "Mapper: Running ({} Hz) · {} active slot(s)",
-            state.poll_rate.hz(),
-            state.telemetry.active_slots
-        )
-    } else {
-        format!("Mapper: Stopped ({} Hz)", state.poll_rate.hz())
-    };
     ctx.canvas.draw_text(
-        Rect::new(38, y, 360, theme::FOOTER_H),
-        &left_text,
+        Rect::new(38, y, 260, theme::FOOTER_H),
+        left_text,
         12,
         false,
         theme::ON_SURFACE_VARIANT,
@@ -146,7 +151,7 @@ pub fn draw_footer(ctx: &mut UiCtx<'_, '_>, state: &AppState) {
     );
 
     ctx.canvas.draw_text(
-        Rect::new(410, y, w - 434, theme::FOOTER_H),
+        Rect::new(310, y, w - 334, theme::FOOTER_H),
         &state.status_message,
         12,
         false,

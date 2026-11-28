@@ -26,10 +26,10 @@ impl ScreenTab {
 
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Devices => "Devices",
-            Self::Calibrate => "Calibrate & Test",
-            Self::Mapping => "Advanced Map",
-            Self::Games => "Games",
+            Self::Devices => "Stik",
+            Self::Calibrate => "Perbaiki",
+            Self::Mapping => "Ubah Mapping",
+            Self::Games => "Game",
         }
     }
 
@@ -331,7 +331,7 @@ impl AppState {
             expanded_games: HashSet::new(),
             last_active_exe: String::new(),
             profiles_dir,
-            status_message: "Ready".to_string(),
+            status_message: "Colok stik lo".to_string(),
         }
     }
 
@@ -346,7 +346,7 @@ impl AppState {
         self.devices
             .get(self.selected_device)
             .map(|d| d.name.as_str())
-            .unwrap_or("No Controller Selected")
+            .unwrap_or("Belum ada stik")
     }
 }
 

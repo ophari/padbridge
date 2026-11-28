@@ -142,24 +142,23 @@ pub fn handle_action(
         }
         UiAction::HideToTray => {
             window.hide();
-            state.status_message = "Minimized to system tray".to_string();
+            state.status_message = "Disembunyikan ke tray".to_string();
         }
         UiAction::RefreshDevices => refresh_devices(state, rt, window),
         UiAction::SelectDevice(idx) => {
             if idx < state.devices.len() {
                 state.selected_device = idx;
                 let note = load_profile_for_selected_device(state, rt);
-                state.status_message = note.unwrap_or_else(|| {
-                    format!("Selected controller {}", state.active_device_name())
-                });
+                state.status_message =
+                    note.unwrap_or_else(|| format!("Stik dipilih: {}", state.active_device_name()));
             }
         }
         UiAction::ToggleDeviceSlot(idx) => {
             if !state.disabled_slots.remove(&idx) {
                 state.disabled_slots.insert(idx);
-                state.status_message = format!("Paused Slot {}", idx + 1);
+                state.status_message = format!("Player {} dijeda", idx + 1);
             } else {
-                state.status_message = format!("Enabled Slot {}", idx + 1);
+                state.status_message = format!("Player {} aktif", idx + 1);
             }
         }
         UiAction::ToggleMapper => toggle_mapper(state, rt, window),
@@ -185,18 +184,18 @@ pub fn handle_action(
             apply_stick_adjustment(state, rt, left, param, delta);
         }
         UiAction::SaveProfile => match persist_and_sync_profile(state, rt) {
-            Ok(path) => {
-                state.status_message = format!("Saved profile to '{}'", path.display());
+            Ok(_) => {
+                state.status_message = "Pengaturan stik tersimpan.".to_string();
             }
             Err(err) => {
                 logger::log_error(&format!("Save profile error: {err}"));
-                state.status_message = format!("Save failed: {err}");
+                state.status_message = "Gagal menyimpan pengaturan stik.".to_string();
             }
         },
         UiAction::ReloadProfile => {
             let note = load_profile_for_selected_device(state, rt);
             state.status_message =
-                note.unwrap_or_else(|| "Reloaded default profile for controller".to_string());
+                note.unwrap_or_else(|| "Pengaturan stik dimuat ulang.".to_string());
         }
         UiAction::ResetProfile => {
             state.profile = state
@@ -216,9 +215,9 @@ pub fn handle_action(
         UiAction::ToggleAutoAttach => {
             state.auto_attach = !state.auto_attach;
             state.status_message = if state.auto_attach {
-                "Auto-Attach Active Game enabled".to_string()
+                "Sambung otomatis game aktif".to_string()
             } else {
-                "Auto-Attach Active Game paused".to_string()
+                "Sambung otomatis game dijeda".to_string()
             };
         }
         UiAction::ToggleGameDetails(key) => {
@@ -253,16 +252,17 @@ pub fn ensure_mapper_started(state: &mut AppState, rt: &mut RuntimeHandle, windo
                 .filter(|d| d.status == DeviceStatus::Connected)
                 .count();
             rt.mapper = Some(svc);
-            state.status_message = format!(
-                "Mapper running at {} Hz ({connected} controller(s) ready)",
-                rate.hz()
-            );
-            window.set_tray_tooltip(&format!("PadBridge — Running ({} Hz)", rate.hz()));
+            state.status_message = if connected > 0 {
+                format!("Siap main ({connected} stik terhubung)")
+            } else {
+                "Colok stik lo".to_string()
+            };
+            window.set_tray_tooltip("PadBridge — Siap main");
         }
         Err(err) => {
             state.mapper_running = false;
             logger::log_error(&format!("Failed to start mapper: {err}"));
-            state.status_message = format!("Failed to start mapper: {err}");
+            state.status_message = "Stik tidak terdeteksi".to_string();
         }
     }
 }
@@ -272,8 +272,8 @@ pub fn toggle_mapper(state: &mut AppState, rt: &mut RuntimeHandle, window: &Wind
         rt.stop_mapper();
         state.mapper_running = false;
         state.telemetry = MapperTelemetry::default();
-        state.status_message = "Mapper stopped and shared memory cleared.".to_string();
-        window.set_tray_tooltip("PadBridge — Stopped");
+        state.status_message = "PadBridge dijeda.".to_string();
+        window.set_tray_tooltip("PadBridge — Dijeda");
     } else {
         ensure_mapper_started(state, rt, window);
         let _ = load_profile_for_selected_device(state, rt);
@@ -304,7 +304,11 @@ fn refresh_devices(state: &mut AppState, rt: &mut RuntimeHandle, window: &Window
             .iter()
             .filter(|d| d.status == DeviceStatus::Connected)
             .count();
-        state.status_message = format!("DirectInput: {connected} controller(s) connected.");
+        state.status_message = if connected > 0 {
+            format!("Siap main ({connected} stik terhubung)")
+        } else {
+            "Colok stik lo".to_string()
+        };
         return;
     }
     let mgr = rt
@@ -313,12 +317,16 @@ fn refresh_devices(state: &mut AppState, rt: &mut RuntimeHandle, window: &Window
     match mgr.refresh_devices(Some(window)) {
         Ok(sum) => {
             state.devices = mgr.devices();
-            state.status_message = format!(
-                "DirectInput: {} controller(s) connected.",
-                sum.total_connected
-            );
+            state.status_message = if sum.total_connected > 0 {
+                format!("Siap main ({} stik terhubung)", sum.total_connected)
+            } else {
+                "Colok stik lo".to_string()
+            };
         }
-        Err(err) => state.status_message = format!("Device scan error: {err}"),
+        Err(err) => {
+            logger::log_error(&format!("Device scan error: {err}"));
+            state.status_message = "Stik tidak terdeteksi".to_string();
+        }
     }
 }
 
@@ -336,8 +344,8 @@ fn cycle_poll_rate(state: &mut AppState, rt: &mut RuntimeHandle, window: &Window
     if let Some(mgr) = &mut rt.fallback_input {
         mgr.set_poll_rate(state.poll_rate);
     }
-    window.set_tray_tooltip(&format!("PadBridge — {} Hz", state.poll_rate.hz()));
-    state.status_message = format!("Poll rate set to {} Hz", state.poll_rate.hz());
+    window.set_tray_tooltip("PadBridge — Siap main");
+    state.status_message = "Pengaturan stik diperbarui.".to_string();
 }
 
 fn zero_stick_center(state: &mut AppState, rt: &mut RuntimeHandle, window: &WindowHandle) {
@@ -367,9 +375,9 @@ fn zero_stick_center(state: &mut AppState, rt: &mut RuntimeHandle, window: &Wind
     };
     if ok {
         let _ = persist_and_sync_profile(state, rt);
-        state.status_message = "Zeroed stick centers and saved calibration.".to_string();
+        state.status_message = "Posisi tengah stik disesuaikan otomatis.".to_string();
     } else {
-        state.status_message = "No active controller available to zero stick center.".to_string();
+        state.status_message = "Belum ada stik yang terhubung.".to_string();
     }
 }
 
@@ -417,7 +425,7 @@ pub fn load_profile_for_selected_device(
             svc.update_poll_rate(state.poll_rate);
             svc.update_profile(state.profile.clone());
         }
-        Some(format!("Loaded profile '{}'", path.display()))
+        Some("Pengaturan stik dimuat.".to_string())
     } else {
         state.profile = MappingProfile::for_device(dev);
         state.profile_dirty = false;
