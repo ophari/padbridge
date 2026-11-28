@@ -188,6 +188,9 @@ impl PartialGame {
         let installed_date = self
             .installed_at
             .ok_or_else(|| ConfigError::new(file_name, self.line, "Missing 'installed_at'"))?;
+        // Intentional filename (not a typo): `installer.rs` writes the per-game standalone
+        // profile as `padbridge.padbridge` (using the `.padbridge` profile extension scanned
+        // by `padbridge-proxy/src/standalone.rs::find_local_profile`).
         let installed_files = if self.installed_files.is_empty() {
             vec![dll_name.clone(), "padbridge.padbridge".to_string()]
         } else {
