@@ -84,6 +84,10 @@ fn is_deprioritized_exe(path: &Path) -> bool {
         || name_lower.contains("anticheat")
 }
 
+pub(crate) fn release_dist_dir_name() -> String {
+    format!("padbridge-v{}", env!("CARGO_PKG_VERSION"))
+}
+
 fn push_exe_relative_candidates(
     dir: &Path,
     arch: PeArch,
@@ -91,12 +95,13 @@ fn push_exe_relative_candidates(
     dll_name: &str,
     out: &mut Vec<PathBuf>,
 ) {
+    let dist_dir = release_dist_dir_name();
     out.push(dir.join("proxy").join(arch_dir).join(dll_name));
     if let Some(repo_root) = dir.parent().and_then(Path::parent) {
         out.push(
             repo_root
                 .join("dist")
-                .join("padbridge-v1.0-rc1")
+                .join(&dist_dir)
                 .join("proxy")
                 .join(arch_dir)
                 .join(dll_name),
@@ -114,10 +119,11 @@ fn push_cwd_candidates(
     dll_name: &str,
     out: &mut Vec<PathBuf>,
 ) {
+    let dist_dir = release_dist_dir_name();
     out.push(cwd.join("proxy").join(arch_dir).join(dll_name));
     out.push(
         cwd.join("dist")
-            .join("padbridge-v1.0-rc1")
+            .join(&dist_dir)
             .join("proxy")
             .join(arch_dir)
             .join(dll_name),

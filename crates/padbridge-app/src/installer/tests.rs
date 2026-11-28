@@ -59,6 +59,14 @@ fn install_and_uninstall_preserve_game_files() {
 }
 
 #[test]
+fn release_dist_dir_uses_cargo_pkg_version() {
+    assert_eq!(
+        crate::installer::locate::release_dist_dir_name(),
+        format!("padbridge-v{}", env!("CARGO_PKG_VERSION"))
+    );
+}
+
+#[test]
 fn rejects_uwp_arch_mismatch_and_readonly_target() {
     let root = std::env::temp_dir().join(format!("padbridge_inst_err_{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
@@ -116,6 +124,14 @@ fn rejects_uwp_arch_mismatch_and_readonly_target() {
 }
 
 #[test]
+fn release_dist_dir_uses_cargo_pkg_version() {
+    assert_eq!(
+        crate::installer::locate::release_dist_dir_name(),
+        format!("padbridge-v{}", env!("CARGO_PKG_VERSION"))
+    );
+}
+
+#[test]
 fn detects_anticheat_markers_recursively_including_xigncode_and_gameguard() {
     let root = std::env::temp_dir().join(format!("padbridge_ac_rec_{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
@@ -143,4 +159,12 @@ fn detects_anticheat_markers_recursively_including_xigncode_and_gameguard() {
     assert!(!has_anticheat_markers(&clean_game));
 
     let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn release_dist_dir_uses_cargo_pkg_version() {
+    assert_eq!(
+        crate::installer::locate::release_dist_dir_name(),
+        format!("padbridge-v{}", env!("CARGO_PKG_VERSION"))
+    );
 }
