@@ -324,6 +324,11 @@ fn run_mapper_loop(
     let mut last_refresh = Instant::now();
     let mut cached_devices = initial_devices;
     let mut cached_assignments = assign_devices_to_slots(&cached_devices, &mut slot_guids);
+    let mut last_override: Option<MappingProfile> = None;
+    let mut cached_profiles: Vec<MappingProfile> = cached_devices
+        .iter()
+        .map(|d| resolve_slot_profile(&profiles_dir, d, None))
+        .collect();
 
     while !stop_flag.load(Ordering::Acquire) && shm.layout().is_mapper_enabled() {
         let (poll_rate, mut override_profile, force_refresh, cal_req) = match shared.lock() {
@@ -336,11 +341,13 @@ fn run_mapper_loop(
             Err(_) => break,
         };
 
+        let mut recompute_profiles = override_profile != last_override;
         if force_refresh || last_refresh.elapsed() >= Duration::from_secs(2) {
             let _ = mgr.refresh_devices(None);
             cached_devices = mgr.devices();
             cached_assignments = assign_devices_to_slots(&cached_devices, &mut slot_guids);
             last_refresh = Instant::now();
+            recompute_profiles = true;
         }
 
         if let Some((dev_idx, reply_tx)) = cal_req {
@@ -354,7 +361,19 @@ fn run_mapper_loop(
             } else {
                 None
             };
+            recompute_profiles = true;
             let _ = reply_tx.send(res);
+        }
+
+        if recompute_profiles {
+            cached_profiles = cached_devices
+                .iter()
+                .map(|d| resolve_slot_profile(&profiles_dir, d, override_profile.as_ref()))
+                .collect();
+            for (dev_idx, prof) in cached_profiles.iter().enumerate() {
+                mgr.set_calibration(dev_idx, prof.calibration);
+            }
+            last_override = override_profile.clone();
         }
 
         let now_ms = tick_count_ms();
@@ -369,8 +388,6 @@ fn run_mapper_loop(
 
         for (dev_idx, dev) in cached_devices.iter().enumerate() {
             if dev.status == DeviceStatus::Connected {
-                let profile = resolve_slot_profile(&profiles_dir, dev, override_profile.as_ref());
-                mgr.set_calibration(dev_idx, profile.calibration);
                 latest_raws[dev_idx] = mgr.poll_device(dev_idx, None);
             }
         }
@@ -387,10 +404,10 @@ fn run_mapper_loop(
             if let Some(dev_idx) = cached_assignments[slot_idx]
                 && let Some(dev) = cached_devices.get(dev_idx)
                 && dev.status == DeviceStatus::Connected
+                && let Some(profile) = cached_profiles.get(dev_idx)
             {
-                let profile = resolve_slot_profile(&profiles_dir, dev, override_profile.as_ref());
                 let raw = &latest_raws[dev_idx];
-                let mapped = map_input(raw, &profile);
+                let mapped = map_input(raw, profile);
                 let xi = XInputGamepad::from(&mapped);
                 let pkt =
                     shm.layout()
