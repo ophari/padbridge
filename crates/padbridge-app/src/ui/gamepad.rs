@@ -35,11 +35,11 @@ pub fn draw_interactive_gamepad(ctx: &mut UiCtx<'_, '_>, state: &AppState, area:
     // Center row: BACK, HOME, START
     draw_center_buttons(ctx, cx, cy - 26, pad.w_buttons, active_target);
 
-    // Bottom symmetrical sticks + LX/LY/L3 & RX/RY/R3 pills
+    // Bottom symmetrical sticks + 4-way directional arrows + L3 / R3 click pills
     draw_stick_cluster(
         ctx,
-        cx - 78,
-        cy + 56,
+        cx - 88,
+        cy + 54,
         pad.s_thumb_lx,
         pad.s_thumb_ly,
         (pad.w_buttons & XINPUT_GAMEPAD_LEFT_THUMB) != 0,
@@ -48,8 +48,8 @@ pub fn draw_interactive_gamepad(ctx: &mut UiCtx<'_, '_>, state: &AppState, area:
     );
     draw_stick_cluster(
         ctx,
-        cx + 78,
-        cy + 56,
+        cx + 88,
+        cy + 54,
         pad.s_thumb_rx,
         pad.s_thumb_ry,
         (pad.w_buttons & XINPUT_GAMEPAD_RIGHT_THUMB) != 0,
@@ -109,9 +109,9 @@ fn draw_shoulders(
     );
 
     let hint = if let Some(t) = active_target {
-        format!("Waiting for input -> {}", t.label())
+        format!("Calibrating: {}", t.prompt_hint())
     } else {
-        "Click any control on the controller to capture".to_string()
+        "Click any button or stick arrow (^ v < >) to calibrate".to_string()
     };
     let hint_color = if active_target.is_some() {
         theme::ON_WARNING_CONTAINER
@@ -222,9 +222,9 @@ fn draw_body_silhouette(ctx: &mut UiCtx<'_, '_>, cx: i32, cy: i32) {
         Some(theme::SURFACE_LOW),
         Some((theme::OUTLINE_VARIANT, 2)),
     );
-    // Symmetrical lower stick housing bridge
+    // Symmetrical lower stick housing bridge (wide enough for 4-way stick arrows)
     ctx.canvas.draw_round_rect(
-        Rect::new(cx - 150, cy + 10, 300, 120),
+        Rect::new(cx - 170, cy + 8, 340, 134),
         44,
         Some(theme::SURFACE_LOW),
         Some((theme::OUTLINE_VARIANT, 2)),
@@ -237,7 +237,7 @@ fn draw_body_silhouette(ctx: &mut UiCtx<'_, '_>, cx: i32, cy: i32) {
         None,
     );
     ctx.canvas.draw_round_rect(
-        Rect::new(cx - 146, cy + 10, 292, 116),
+        Rect::new(cx - 166, cy + 8, 332, 130),
         40,
         Some(theme::SURFACE_LOW),
         None,
@@ -445,30 +445,32 @@ fn draw_stick_cluster(
     active_target: Option<MappingTarget>,
     is_left: bool,
 ) {
-    let (tx, ty, t3, lx_lbl, ly_lbl, l3_lbl) = if is_left {
+    let (t_up, t_dn, t_lt, t_rt, t_click, click_lbl) = if is_left {
         (
-            MappingTarget::LeftStickX,
-            MappingTarget::LeftStickY,
+            MappingTarget::LeftStickUp,
+            MappingTarget::LeftStickDown,
+            MappingTarget::LeftStickLeft,
+            MappingTarget::LeftStickRight,
             MappingTarget::LeftThumb,
-            "LX",
-            "LY",
-            "L3",
+            "L3 Click",
         )
     } else {
         (
-            MappingTarget::RightStickX,
-            MappingTarget::RightStickY,
+            MappingTarget::RightStickUp,
+            MappingTarget::RightStickDown,
+            MappingTarget::RightStickLeft,
+            MappingTarget::RightStickRight,
             MappingTarget::RightThumb,
-            "RX",
-            "RY",
-            "R3",
+            "R3 Click",
         )
     };
 
-    let well_r = 34;
+    let well_r = 28;
     let well = Rect::new(cx - well_r, cy - well_r, well_r * 2, well_r * 2);
-    let any_targeted =
-        active_target == Some(tx) || active_target == Some(ty) || active_target == Some(t3);
+    let any_targeted = matches!(
+        active_target,
+        Some(t) if t == t_up || t == t_dn || t == t_lt || t == t_rt || t == t_click
+    );
     let well_border = if any_targeted {
         theme::WARNING
     } else if clicked {
@@ -482,25 +484,25 @@ fn draw_stick_cluster(
         Some((well_border, if any_targeted || clicked { 2 } else { 1 })),
     );
     ctx.canvas.draw_line(
-        cx - well_r + 6,
+        cx - well_r + 5,
         cy,
-        cx + well_r - 6,
+        cx + well_r - 5,
         cy,
         theme::OUTLINE_SUBTLE,
         1,
     );
     ctx.canvas.draw_line(
         cx,
-        cy - well_r + 6,
+        cy - well_r + 5,
         cx,
-        cy + well_r - 6,
+        cy + well_r - 5,
         theme::OUTLINE_SUBTLE,
         1,
     );
 
-    let dx = (axis_x as f32 / 32767.0 * 21.0) as i32;
-    let dy = (-axis_y as f32 / 32767.0 * 21.0) as i32;
-    let knob = Rect::new(cx + dx - 11, cy + dy - 11, 22, 22);
+    let dx = (axis_x as f32 / 32767.0 * 17.0) as i32;
+    let dy = (-axis_y as f32 / 32767.0 * 17.0) as i32;
+    let knob = Rect::new(cx + dx - 9, cy + dy - 9, 18, 18);
     ctx.canvas.draw_ellipse(
         knob,
         Some(if clicked {
@@ -510,26 +512,36 @@ fn draw_stick_cluster(
         }),
         Some((theme::ON_PRIMARY, 1)),
     );
-    ctx.register_hit(well, UiAction::BeginCapture(tx));
+    ctx.register_hit(well, UiAction::BeginCapture(t_click));
 
-    // Compact LX / LY / L3 pills directly beneath the stick well
-    let py = cy + well_r + 8;
-    let pills = [
+    // 4-way directional calibration arrows around the stick well (Up / Down / Left / Right)
+    let dirs = [
         (
-            Rect::new(cx - 52, py, 32, 20),
-            lx_lbl,
-            axis_x.unsigned_abs() > 4000,
-            tx,
+            Rect::new(cx - 11, cy - well_r - 22, 22, 18),
+            "^",
+            axis_y > 6000,
+            t_up,
         ),
         (
-            Rect::new(cx - 16, py, 32, 20),
-            ly_lbl,
-            axis_y.unsigned_abs() > 4000,
-            ty,
+            Rect::new(cx - 11, cy + well_r + 4, 22, 18),
+            "v",
+            axis_y < -6000,
+            t_dn,
         ),
-        (Rect::new(cx + 20, py, 32, 20), l3_lbl, clicked, t3),
+        (
+            Rect::new(cx - well_r - 24, cy - 10, 20, 20),
+            "<",
+            axis_x < -6000,
+            t_lt,
+        ),
+        (
+            Rect::new(cx + well_r + 4, cy - 10, 20, 20),
+            ">",
+            axis_x > 6000,
+            t_rt,
+        ),
     ];
-    for (rect, label, active, target) in pills {
+    for (rect, glyph, active, target) in dirs {
         let targeted = active_target == Some(target);
         let hovered = ctx.is_hovered(rect);
         let (fill, border, fg) = control_style(active, targeted, hovered, theme::PRIMARY);
@@ -540,9 +552,24 @@ fn draw_stick_cluster(
             Some((border, if targeted { 2 } else { 1 })),
         );
         ctx.canvas
-            .draw_mono_text(rect, label, 10, true, fg, TextAlign::Center);
+            .draw_mono_text(rect, glyph, 11, true, fg, TextAlign::Center);
         ctx.register_hit(rect, UiAction::BeginCapture(target));
     }
+
+    // L3 / R3 click pill centered beneath the down arrow
+    let click_rect = Rect::new(cx - 34, cy + well_r + 26, 68, 20);
+    let click_targeted = active_target == Some(t_click);
+    let click_hovered = ctx.is_hovered(click_rect);
+    let (fill, border, fg) = control_style(clicked, click_targeted, click_hovered, theme::PRIMARY);
+    ctx.canvas.draw_round_rect(
+        click_rect,
+        6,
+        Some(fill),
+        Some((border, if click_targeted { 2 } else { 1 })),
+    );
+    ctx.canvas
+        .draw_mono_text(click_rect, click_lbl, 10, true, fg, TextAlign::Center);
+    ctx.register_hit(click_rect, UiAction::BeginCapture(t_click));
 }
 
 fn draw_telemetry_bar(ctx: &mut UiCtx<'_, '_>, state: &AppState, bar: Rect) {

@@ -63,17 +63,17 @@ pub fn draw(ctx: &mut UiCtx<'_, '_>, state: &AppState) {
         let banner = Rect::new(x, canvas_y, cw, 44);
         let msg = if wiz.capture.waiting_for_release {
             format!(
-                "Step {}/{}: Release all buttons/sticks first, then press {}...",
+                "Step {}/{}: Release sticks/buttons first, then {}...",
                 wiz.step + 1,
                 MappingTarget::WIZARD_ORDER.len(),
-                wiz.capture.target.label()
+                wiz.capture.target.prompt_hint()
             )
         } else {
             format!(
-                "Step {}/{}: Press or move {} on your physical controller now!",
+                "Step {}/{}: {} on your physical controller now!",
                 wiz.step + 1,
                 MappingTarget::WIZARD_ORDER.len(),
-                wiz.capture.target.label()
+                wiz.capture.target.prompt_hint()
             )
         };
         ctx.alert_bar(banner, &msg, BadgeStyle::Warning, None);
@@ -93,8 +93,9 @@ pub fn draw(ctx: &mut UiCtx<'_, '_>, state: &AppState) {
     } else if let Some(cap) = &state.capture {
         let banner = Rect::new(x, canvas_y, cw, 42);
         let msg = format!(
-            "Capturing {} — press the button or move the axis on your physical gamepad...",
-            cap.target.label()
+            "Capturing {} — {} on your physical gamepad...",
+            cap.target.label(),
+            cap.target.prompt_hint()
         );
         ctx.alert_bar(
             banner,

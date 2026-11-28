@@ -350,9 +350,17 @@ pub fn describe_target_binding(profile: &MappingProfile, target: MappingTarget) 
         MappingTarget::DpadRight => dpad_label(XboxButton::DpadRight, "Right"),
         MappingTarget::LeftTrigger => profile.left_trigger.describe(),
         MappingTarget::RightTrigger => profile.right_trigger.describe(),
-        MappingTarget::LeftStickX => profile.left_x.describe(),
-        MappingTarget::LeftStickY => profile.left_y.describe(),
-        MappingTarget::RightStickX => profile.right_x.describe(),
-        MappingTarget::RightStickY => profile.right_y.describe(),
+        MappingTarget::LeftStickX
+        | MappingTarget::LeftStickLeft
+        | MappingTarget::LeftStickRight => profile.left_x.describe(),
+        MappingTarget::LeftStickY | MappingTarget::LeftStickUp | MappingTarget::LeftStickDown => {
+            profile.left_y.describe()
+        }
+        MappingTarget::RightStickX
+        | MappingTarget::RightStickLeft
+        | MappingTarget::RightStickRight => profile.right_x.describe(),
+        MappingTarget::RightStickY
+        | MappingTarget::RightStickUp
+        | MappingTarget::RightStickDown => profile.right_y.describe(),
     }
 }

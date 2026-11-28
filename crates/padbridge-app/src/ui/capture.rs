@@ -20,7 +20,7 @@ pub fn start_single_capture(state: &mut AppState, target: MappingTarget) {
         baseline: state.raw_state.clone(),
         waiting_for_release: has_active_input(&state.raw_state, &RawInputState::default()),
     });
-    state.status_message = format!("Press physical control for {}...", target.label());
+    state.status_message = format!("Action needed: {}...", target.prompt_hint());
 }
 
 pub fn start_wizard(state: &mut AppState) {
@@ -35,9 +35,9 @@ pub fn start_wizard(state: &mut AppState) {
         },
     });
     state.status_message = format!(
-        "Guided Calibrate (1/{}): press {}",
+        "Guided Calibrate (1/{}): {}",
         MappingTarget::WIZARD_ORDER.len(),
-        first.label()
+        first.prompt_hint()
     );
 }
 
@@ -57,10 +57,10 @@ pub fn skip_wizard_step(state: &mut AppState) -> bool {
         waiting_for_release: true,
     };
     state.status_message = format!(
-        "Skipped -> Step {}/{}: press {}",
+        "Skipped -> Step {}/{}: {}",
         wiz.step + 1,
         MappingTarget::WIZARD_ORDER.len(),
-        next.label()
+        next.prompt_hint()
     );
     state.wizard = Some(wiz);
     false
@@ -109,7 +109,7 @@ pub fn poll_capture(state: &mut AppState, raw: &RawInputState) -> CaptureOutcome
             state.status_message = format!(
                 "{bound_desc} · Next ({next_step_num}/{}): {}",
                 MappingTarget::WIZARD_ORDER.len(),
-                next.label()
+                next.prompt_hint()
             );
             return CaptureOutcome::Updated(bound_desc);
         }
@@ -200,10 +200,28 @@ pub fn apply_binding(profile: &mut MappingProfile, target: MappingTarget, src: P
         }
         MappingTarget::LeftTrigger => profile.left_trigger = src,
         MappingTarget::RightTrigger => profile.right_trigger = src,
-        MappingTarget::LeftStickX => profile.left_x = src,
-        MappingTarget::LeftStickY => profile.left_y = src,
-        MappingTarget::RightStickX => profile.right_x = src,
-        MappingTarget::RightStickY => profile.right_y = src,
+        MappingTarget::LeftStickX
+        | MappingTarget::LeftStickLeft
+        | MappingTarget::LeftStickRight => {
+            profile.left_x = src;
+            profile.left_stick.invert_x = false;
+        }
+        MappingTarget::LeftStickY | MappingTarget::LeftStickUp | MappingTarget::LeftStickDown => {
+            profile.left_y = src;
+            profile.left_stick.invert_y = false;
+        }
+        MappingTarget::RightStickX
+        | MappingTarget::RightStickLeft
+        | MappingTarget::RightStickRight => {
+            profile.right_x = src;
+            profile.right_stick.invert_x = false;
+        }
+        MappingTarget::RightStickY
+        | MappingTarget::RightStickUp
+        | MappingTarget::RightStickDown => {
+            profile.right_y = src;
+            profile.right_stick.invert_y = false;
+        }
     }
 }
 
@@ -280,10 +298,9 @@ fn detect_physical_source(
         if let Some((axis_idx, diff)) = best
             && let Some(axis) = axis_from_index(axis_idx)
         {
-            let invert = match target {
-                MappingTarget::LeftStickY | MappingTarget::RightStickY => diff > 0,
-                _ => diff < 0,
-            };
+            let want_positive = target.expected_positive_xinput();
+            let raw_is_positive = diff > 0;
+            let invert = raw_is_positive != want_positive;
             return Some(PhysicalSource::Axis { axis, invert });
         }
     }
@@ -307,6 +324,7 @@ fn axis_from_index(idx: usize) -> Option<RawAxisId> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use padbridge_core::mapping::map_input;
 
     #[test]
     fn button_capture_binds_target_cleanly() {
@@ -320,5 +338,79 @@ mod tests {
             state.profile.buttons.get(&XboxButton::X),
             Some(&PhysicalSource::Button(3))
         );
+    }
+
+    #[test]
+    fn directional_stick_calibration_never_inverts_standard_dinput_axes() {
+        let mut state = AppState::new("profiles".into(), "padbridge.log".into());
+        // Simulate a stale inverted setting before recalibrating
+        state.profile.left_stick.invert_x = true;
+        state.profile.left_stick.invert_y = true;
+
+        // Standard DirectInput Left Stick: X Left = -32768, Right = +32767; Y Up = -32768, Down = +32767
+        // 1. Calibrate Left Stick LEFT (user pushes stick LEFT -> raw X = -32768)
+        start_single_capture(&mut state, MappingTarget::LeftStickLeft);
+        let mut raw_left = RawInputState::default();
+        raw_left.axes[0] = -32768;
+        assert!(matches!(
+            poll_capture(&mut state, &raw_left),
+            CaptureOutcome::Updated(_)
+        ));
+        assert_eq!(map_input(&raw_left, &state.profile).thumb_lx, -32768);
+
+        // 2. Calibrate Left Stick RIGHT (user pushes stick RIGHT -> raw X = +32767)
+        start_single_capture(&mut state, MappingTarget::LeftStickRight);
+        let mut raw_right = RawInputState::default();
+        raw_right.axes[0] = 32767;
+        assert!(matches!(
+            poll_capture(&mut state, &raw_right),
+            CaptureOutcome::Updated(_)
+        ));
+        assert_eq!(map_input(&raw_right, &state.profile).thumb_lx, 32767);
+        assert_eq!(map_input(&raw_left, &state.profile).thumb_lx, -32768);
+
+        // 3. Calibrate Left Stick UP (user pushes stick UP -> raw Y = -32768)
+        start_single_capture(&mut state, MappingTarget::LeftStickUp);
+        let mut raw_up = RawInputState::default();
+        raw_up.axes[1] = -32768;
+        assert!(matches!(
+            poll_capture(&mut state, &raw_up),
+            CaptureOutcome::Updated(_)
+        ));
+        assert_eq!(map_input(&raw_up, &state.profile).thumb_ly, 32767);
+
+        // 4. Calibrate Left Stick DOWN (user pushes stick DOWN -> raw Y = +32767)
+        start_single_capture(&mut state, MappingTarget::LeftStickDown);
+        let mut raw_down = RawInputState::default();
+        raw_down.axes[1] = 32767;
+        assert!(matches!(
+            poll_capture(&mut state, &raw_down),
+            CaptureOutcome::Updated(_)
+        ));
+        assert_eq!(map_input(&raw_down, &state.profile).thumb_ly, -32768);
+        assert_eq!(map_input(&raw_up, &state.profile).thumb_ly, 32767);
+    }
+
+    #[test]
+    fn directional_stick_calibration_auto_corrects_reversed_hardware_axes() {
+        let mut state = AppState::new("profiles".into(), "padbridge.log".into());
+        // Hardware with reversed X (Left = +32767) and reversed Y (Up = +32767)
+        start_single_capture(&mut state, MappingTarget::LeftStickLeft);
+        let mut raw_left = RawInputState::default();
+        raw_left.axes[0] = 32767;
+        assert!(matches!(
+            poll_capture(&mut state, &raw_left),
+            CaptureOutcome::Updated(_)
+        ));
+        assert_eq!(map_input(&raw_left, &state.profile).thumb_lx, -32768);
+
+        start_single_capture(&mut state, MappingTarget::LeftStickUp);
+        let mut raw_up = RawInputState::default();
+        raw_up.axes[1] = 32767;
+        assert!(matches!(
+            poll_capture(&mut state, &raw_up),
+            CaptureOutcome::Updated(_)
+        ));
+        assert_eq!(map_input(&raw_up, &state.profile).thumb_ly, 32767);
     }
 }

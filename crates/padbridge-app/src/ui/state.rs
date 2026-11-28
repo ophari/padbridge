@@ -73,8 +73,16 @@ pub enum MappingTarget {
     RightTrigger,
     LeftStickX,
     LeftStickY,
+    LeftStickUp,
+    LeftStickDown,
+    LeftStickLeft,
+    LeftStickRight,
     RightStickX,
     RightStickY,
+    RightStickUp,
+    RightStickDown,
+    RightStickLeft,
+    RightStickRight,
 }
 
 impl MappingTarget {
@@ -102,7 +110,7 @@ impl MappingTarget {
         Self::RightStickY,
     ];
 
-    pub const WIZARD_ORDER: [Self; 20] = [
+    pub const WIZARD_ORDER: [Self; 24] = [
         Self::ButtonA,
         Self::ButtonB,
         Self::ButtonX,
@@ -119,10 +127,14 @@ impl MappingTarget {
         Self::DpadDown,
         Self::DpadLeft,
         Self::DpadRight,
-        Self::LeftStickX,
-        Self::LeftStickY,
-        Self::RightStickX,
-        Self::RightStickY,
+        Self::LeftStickUp,
+        Self::LeftStickDown,
+        Self::LeftStickLeft,
+        Self::LeftStickRight,
+        Self::RightStickUp,
+        Self::RightStickDown,
+        Self::RightStickLeft,
+        Self::RightStickRight,
     ];
 
     pub const fn label(self) -> &'static str {
@@ -146,15 +158,65 @@ impl MappingTarget {
             Self::RightTrigger => "RT (Right Trigger)",
             Self::LeftStickX => "Left Stick X",
             Self::LeftStickY => "Left Stick Y",
+            Self::LeftStickUp => "Left Stick Up",
+            Self::LeftStickDown => "Left Stick Down",
+            Self::LeftStickLeft => "Left Stick Left",
+            Self::LeftStickRight => "Left Stick Right",
             Self::RightStickX => "Right Stick X",
             Self::RightStickY => "Right Stick Y",
+            Self::RightStickUp => "Right Stick Up",
+            Self::RightStickDown => "Right Stick Down",
+            Self::RightStickLeft => "Right Stick Left",
+            Self::RightStickRight => "Right Stick Right",
+        }
+    }
+
+    pub const fn prompt_hint(self) -> &'static str {
+        match self {
+            Self::LeftStickUp | Self::LeftStickY => "Push Left Stick UP (Atas)",
+            Self::LeftStickDown => "Push Left Stick DOWN (Bawah)",
+            Self::LeftStickLeft => "Push Left Stick LEFT (Kiri)",
+            Self::LeftStickRight | Self::LeftStickX => "Push Left Stick RIGHT (Kanan)",
+            Self::RightStickUp | Self::RightStickY => "Push Right Stick UP (Atas)",
+            Self::RightStickDown => "Push Right Stick DOWN (Bawah)",
+            Self::RightStickLeft => "Push Right Stick LEFT (Kiri)",
+            Self::RightStickRight | Self::RightStickX => "Push Right Stick RIGHT (Kanan)",
+            _ => self.label(),
         }
     }
 
     pub const fn is_axis_target(self) -> bool {
         matches!(
             self,
-            Self::LeftStickX | Self::LeftStickY | Self::RightStickX | Self::RightStickY
+            Self::LeftStickX
+                | Self::LeftStickY
+                | Self::LeftStickUp
+                | Self::LeftStickDown
+                | Self::LeftStickLeft
+                | Self::LeftStickRight
+                | Self::RightStickX
+                | Self::RightStickY
+                | Self::RightStickUp
+                | Self::RightStickDown
+                | Self::RightStickLeft
+                | Self::RightStickRight
+        )
+    }
+
+    /// True when the requested physical direction maps to positive XInput (+32767: Up or Right).
+    pub const fn expected_positive_xinput(self) -> bool {
+        matches!(
+            self,
+            Self::LeftStickUp
+                | Self::LeftStickY
+                | Self::LeftStickRight
+                | Self::LeftStickX
+                | Self::RightStickUp
+                | Self::RightStickY
+                | Self::RightStickRight
+                | Self::RightStickX
+                | Self::LeftTrigger
+                | Self::RightTrigger
         )
     }
 
