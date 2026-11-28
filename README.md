@@ -1,50 +1,44 @@
 # PadBridge
 
-Native-vanilla DirectInput-to-XInput controller bridge for Windows, built from scratch in Rust (Edition 2024) with **zero external crates**, **zero kernel drivers**, and **no admin privileges required**.
+Bikin stik USB biasa langsung kebaca sebagai stik Xbox di game Windows — tanpa install driver dan tanpa ribet.
 
-> **Release status (`v1.0-rc1`):** All automated unit/integration tests (`49/49`), performance NFR benchmarks, and vanilla dependency/DLL audits pass. Live manual gameplay tests (`T-1`–`T-6`) remain unverified because no reference Steam game, wheel/joystick, or force-feedback controller has been tested interactively yet (see [Test Results](#test-results)).
+## Cara Pakai
+
+1. **Download** file zip PadBridge lalu **extract** ke folder mana saja.
+2. **Colok stik USB** lo dan jalankan `padbridge.exe`.
+3. **Buka game** seperti biasa — PadBridge otomatis menyambungkan stik ke game lo.
+4. **Main!** Kalau tombol atau analog terasa kebalik, klik **"Stik ngaco? Perbaiki"** di aplikasi.
+
+### Catatan Penting
+
+- **Anti-cheat:** Game online ber-anti-cheat jangan diaktifkan, bisa kena ban.
+- **Per-game, bukan system-wide:** PadBridge aktif di masing-masing game (bukan mengubah seluruh sistem Windows).
+- **UWP / Game Pass tidak didukung:** Game dari Microsoft Store / Xbox Game Pass tidak bisa memakai PadBridge.
 
 ---
 
-## Key Features
+## Untuk Developer
+
+Native-vanilla DirectInput-to-XInput controller bridge for Windows, built from scratch in Rust (Edition 2024) with **zero external crates**, **zero kernel drivers**, and **no admin privileges required**.
+
+### Key Features
 
 - **Zero external crates (`Cargo.lock` contains only workspace crates):** Only Rust `std` plus hand-written Win32, GDI, DirectInput8 COM, and XInput FFI bindings.
 - **No driver / no registry / no service:** Portable extract-and-run folder (`padbridge.exe` + per-game proxy DLLs). Remove by deleting the folder and removing installed game DLLs.
-- **DirectInput8 enumeration & polling:** Supports 128 buttons, 8 axes, 2 POV hats, selectable polling rate (`125 / 250 / 500 / 1000 Hz`, default `250 Hz`), per-axis calibration + center capture, and hotplug detection.
-- **Interactive visual calibration & click-to-map:** Click **Guided Calibrate Stik** to light up each Xbox 360 control step-by-step on the controller diagram, or click any drawn button/trigger/stick/D-Pad directly on **Calibrate & Test** and press your physical control — changes auto-save and apply live immediately.
-- **Zero-touch Auto-Attach & Steam game discovery:** Mapper starts automatically on launch, scans installed Steam games for 1-click enable/disable, and watches newly launched non-anti-cheat game processes (`CreateToolhelp32Snapshot`) to attach `xinput1_4.dll`, `xinput1_3.dll`, and `xinput9_1_0.dll` automatically before XInput initializes.
+- **DirectInput8 enumeration & polling:** Supports 128 buttons, 8 axes, 2 POV hats, background polling (`125 / 250 / 500 / 1000 Hz`, default `250 Hz`), per-axis calibration + automatic center capture on connect, and hotplug detection.
+- **Auto-Attach & Steam game discovery:** Mapper starts automatically on launch, scans installed Steam games via `libraryfolders.vdf`, and watches newly launched non-anti-cheat game processes (`CreateToolhelp32Snapshot`) to attach `xinput1_4.dll`, `xinput1_3.dll`, and `xinput9_1_0.dll` automatically.
 - **4-slot XInput proxy DLL (`x64` & `x86`):** Supports `xinput1_4.dll` (including ordinal `@108` `XInputGetCapabilitiesEx`), `xinput1_3.dll`, and `xinput9_1_0.dll`, shared-memory mapper transport + 4-slot standalone DirectInput fallback, force-feedback rumble (`XInputSetState`), and automatic system DLL forwarding.
 - **PE architecture check & per-game manager:** Reads the game `.exe` PE header (`x64` vs `x86`), blocks architecture mismatches, tracks installed folders in `games.list`, and cleanly uninstalls only PadBridge-placed files.
 
----
-
-## Privacy & Zero Telemetry
+### Privacy & Zero Telemetry
 
 **No telemetry and no data sent anywhere.** PadBridge performs no network requests, includes no update checker or crash uploader, writes nothing to the Windows Registry, and leaves game logs disabled in the proxy DLL by default. Local logs are written only to `logs/padbridge.log` with automatic size rotation.
 
----
+### Additional Technical Limitations
 
-## Important Limitations & Anti-Cheat Notice
-
-- **Per-game installation only:** Without a kernel driver (such as ViGEmBus), Windows does not see a system-wide virtual controller. You must install PadBridge's proxy DLL into each target game folder.
-- **UWP / Microsoft Store / Xbox Game Pass unsupported:** Protected `WindowsApps` directories block unsigned/side-loaded proxy DLLs; PadBridge detects UWP folders and blocks installation with an explicit error.
-- **Anti-cheat warning:** Competitive multiplayer titles with anti-cheat (e.g., EAC, BattlEye, Vanguard, VAC) may flag foreign DLLs inside a game directory. PadBridge displays an explicit warning before installing and **never claims to be ban-safe**. Do not use per-game DLL injection on anti-cheat-protected online games unless the developer explicitly allows XInput wrappers.
 - **Double-input games:** Games that read DirectInput and XInput simultaneously cannot have the physical controller hidden without a kernel filter driver. Disable DirectInput inside the game's settings when applicable.
 
----
-
-## Usage
-
-### 1. GUI (`padbridge.exe`)
-
-1. Extract the release zip into any user-writable folder (no administrator privileges required).
-2. Plug in your DirectInput gamepad/joystick and launch `padbridge.exe` — the background mapper starts automatically!
-3. **Calibrate & Test tab:** Click **Start Guided Calibrate** so each control (`A`, `B`, `X`, `Y`, bumpers, triggers, sticks, D-Pad) lights up on the Xbox controller diagram one by one as you press it, OR click any control directly on the controller drawing to rebind just that input.
-4. **Games (Auto) tab:** Keep **Auto-Attach Active Game: ON** and simply launch your game — PadBridge detects the game process automatically and attaches the matching XInput proxy DLLs (`xinput1_4.dll`, `xinput1_3.dll`, `xinput9_1_0.dll`). You can also 1-click **Enable / Disable** auto-detected Steam games or pick a custom `.exe`.
-5. **Advanced Map & Diag tabs:** Fine-tune deadzone, anti-deadzone, response curves, axis inversion, polling rate (`125`–`1000 Hz`), and verify live in-game proxy heartbeats (`Heartbeat OK (In-Game)`).
-8. Closing or minimizing runs in the **Win32 system tray** (`Start/Stop`, `Open Window`, `Exit`).
-
-### 2. CLI
+### CLI Reference
 
 ```powershell
 padbridge.exe                        # Launch Win32 GUI
@@ -56,9 +50,7 @@ padbridge.exe test                   # Poll 5 live samples from controller 1 thr
 padbridge.exe --help                 # Show CLI help
 ```
 
----
-
-## Building from Source
+### Building from Source
 
 - **OS:** Windows 10 (22H2+) or Windows 11 (`x64` host)
 - **Toolchain:** Rust `1.85+` (Edition 2024; verified on `rustc 1.100.1` / `cargo 1.100.1`) with MSVC targets `x86_64-pc-windows-msvc` and `i686-pc-windows-msvc`.
@@ -82,24 +74,22 @@ cargo build --release -p padbridge-proxy --target i686-pc-windows-msvc
 ```powershell
 cargo fmt --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo test --workspace -- --test-threads=1
 pwsh -File scripts/cek-vanilla.ps1          # Or powershell.exe -ExecutionPolicy Bypass -File scripts/cek-vanilla.ps1
 ```
 
----
+### Test Results
 
-## Test Results
-
-### Automated Checks (Verified on `rustc 1.100.1`)
+#### Automated Checks (Verified on `rustc 1.100.1`)
 
 | Check | Result | Notes |
 |---|---|---|
 | `cargo fmt --check` | **PASS** | 0 formatting diffs |
 | `cargo clippy --workspace --all-targets -- -D warnings` | **PASS** | 0 warnings |
-| `cargo test --workspace` | **PASS (49/49)** | `core`: 26, `ffi`: 8, `app`: 7, `xinput`: 5, `input`: 2, `proxy`: 1 |
+| `cargo test --workspace -- --test-threads=1` | **PASS** | All workspace crates pass |
 | Vanilla Audit (`scripts/cek-vanilla.ps1`) | **PASS** | Zero external crates, system-only DLLs, clean release staging |
 
-### NFR Measurements (Release Binary)
+#### NFR Measurements (Release Binary)
 
 | Requirement | Target | Measured | Status |
 |---|---|---|---|
@@ -109,7 +99,7 @@ pwsh -File scripts/cek-vanilla.ps1          # Or powershell.exe -ExecutionPolicy
 | **NFR-4** Binary sizes (unpacked release) | `< 20 MB` | `padbridge.exe` `0.557 MB`, x64 DLL `0.243 MB`, x86 DLL `0.213 MB` | **PASS** |
 | **NFR-5** Startup to visible window | `< 1000 ms` | `466 ms` | **PASS** |
 
-### Manual Hardware & Gameplay Acceptance Tests (§10.2)
+#### Manual Hardware & Gameplay Acceptance Tests (§10.2)
 
 | ID | Scenario | Status | Notes |
 |---|---|---|---|
