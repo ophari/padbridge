@@ -17,17 +17,10 @@ pub enum ScreenTab {
     Calibrate,
     Mapping,
     Games,
-    Diagnostics,
 }
 
 impl ScreenTab {
-    pub const ALL: [Self; 5] = [
-        Self::Devices,
-        Self::Calibrate,
-        Self::Mapping,
-        Self::Games,
-        Self::Diagnostics,
-    ];
+    pub const ALL: [Self; 4] = [Self::Devices, Self::Calibrate, Self::Mapping, Self::Games];
 
     pub const fn label(self) -> &'static str {
         match self {
@@ -35,7 +28,6 @@ impl ScreenTab {
             Self::Calibrate => "Calibrate & Test",
             Self::Mapping => "Advanced Map",
             Self::Games => "Games",
-            Self::Diagnostics => "Diagnostics",
         }
     }
 
@@ -46,7 +38,6 @@ impl ScreenTab {
             "calibrate" | "test" => Some(Self::Calibrate),
             "mapping" | "map" => Some(Self::Mapping),
             "games" => Some(Self::Games),
-            "diagnostics" | "diag" => Some(Self::Diagnostics),
             _ => None,
         }
     }
@@ -268,7 +259,6 @@ pub enum UiAction {
     ToggleGameByKey(String),
     ToggleGameDetails(String),
     OpenGameFolder(String),
-    CopyDiagnostics,
 }
 
 #[derive(Clone, Debug)]
@@ -307,12 +297,11 @@ pub struct AppState {
     pub expanded_games: HashSet<String>,
     pub last_active_exe: String,
     pub profiles_dir: PathBuf,
-    pub log_path: PathBuf,
     pub status_message: String,
 }
 
 impl AppState {
-    pub fn new(profiles_dir: PathBuf, log_path: PathBuf) -> Self {
+    pub fn new(profiles_dir: PathBuf, _log_path: PathBuf) -> Self {
         Self {
             tab: ScreenTab::from_env().unwrap_or(ScreenTab::Devices),
             dinput_available: is_dinput8_available(),
@@ -336,7 +325,6 @@ impl AppState {
             expanded_games: HashSet::new(),
             last_active_exe: String::new(),
             profiles_dir,
-            log_path,
             status_message: "Ready".to_string(),
         }
     }

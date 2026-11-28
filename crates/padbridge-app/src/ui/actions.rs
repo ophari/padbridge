@@ -7,7 +7,7 @@ use padbridge_core::config::{
 use padbridge_core::games_store::load_games_list;
 use padbridge_core::mapping::{MappingProfile, map_input};
 use padbridge_core::state::{DeviceInfo, DeviceStatus};
-use padbridge_ffi::{WindowHandle, copy_text_to_clipboard};
+use padbridge_ffi::WindowHandle;
 use padbridge_input::{DirectInputManager, PollRate};
 use padbridge_xinput::XInputGamepad;
 
@@ -121,10 +121,6 @@ pub fn tick_runtime(state: &mut AppState, rt: &mut RuntimeHandle, window: &Windo
         needs_repaint = true;
     }
 
-    if state.tab == ScreenTab::Diagnostics && rt.tick.is_multiple_of(15) {
-        needs_repaint = true;
-    }
-
     needs_repaint
 }
 
@@ -234,7 +230,6 @@ pub fn handle_action(
         UiAction::DisableAllGames => games_actions::disable_all_games(state, rt),
         UiAction::ToggleGameByKey(key) => games_actions::toggle_game_by_key(state, rt, &key),
         UiAction::OpenGameFolder(folder) => games_actions::open_game_folder(state, &folder),
-        UiAction::CopyDiagnostics => copy_diagnostics(state),
     }
     window.invalidate();
 }
@@ -429,33 +424,5 @@ pub fn load_profile_for_selected_device(
             svc.update_profile(state.profile.clone());
         }
         None
-    }
-}
-
-fn copy_diagnostics(state: &mut AppState) {
-    let mut text = format!(
-        "PadBridge v{}\nDirectInput: {}\nPoll Rate: {} Hz\nMapper Running: {}\nProfiles Dir: {}\nLog File: {}\nDevices ({}):\n",
-        env!("CARGO_PKG_VERSION"),
-        state.dinput_available,
-        state.poll_rate.hz(),
-        state.mapper_running,
-        state.profiles_dir.display(),
-        state.log_path.display(),
-        state.devices.len()
-    );
-    for (i, d) in state.devices.iter().enumerate() {
-        text.push_str(&format!(
-            "  Slot {}: {} (VID:{:04X} PID:{:04X}) GUID={}\n",
-            i + 1,
-            d.name,
-            d.vid,
-            d.pid,
-            d.guid
-        ));
-    }
-    if copy_text_to_clipboard(&text) {
-        state.status_message = "Diagnostics copied to clipboard!".to_string();
-    } else {
-        state.status_message = "Failed to open Windows clipboard.".to_string();
     }
 }

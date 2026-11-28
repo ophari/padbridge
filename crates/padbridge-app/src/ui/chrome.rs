@@ -45,9 +45,13 @@ pub fn draw_header(ctx: &mut UiCtx<'_, '_>, state: &AppState) {
     };
     ctx.badge_pill(Rect::new(162, 20, pill_w, 24), pill_label, pill_style, true);
 
-    // Centered segmented 5-tab navigation
-    let tab_widths = [78, 126, 114, 72, 100];
-    let total_tabs_w: i32 = tab_widths.iter().sum::<i32>() + 12;
+    // Centered segmented tab navigation sized dynamically from ScreenTab::ALL
+    let tab_widths: Vec<i32> = ScreenTab::ALL
+        .iter()
+        .map(|tab| (tab.label().len() as i32 * 8 + 26).max(84))
+        .collect();
+    let gaps = (ScreenTab::ALL.len().saturating_sub(1)) as i32;
+    let total_tabs_w: i32 = tab_widths.iter().sum::<i32>() + gaps + 8;
     let nav_x = ((w - total_tabs_w) / 2).max(278);
     let nav_rect = Rect::new(nav_x, 12, total_tabs_w, 40);
     ctx.canvas.draw_round_rect(
