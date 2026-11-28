@@ -1,0 +1,116 @@
+use std::fs;
+
+use padbridge_core::games_store::load_games_list;
+use padbridge_core::mapping::MappingProfile;
+use padbridge_core::pe::PeArch;
+
+use crate::installer::{
+    DEFAULT_PROXY_DLL_NAME, ProxyInstallRequest, install_to_game_folder, install_with_proxy_source,
+    uninstall_from_game_folder,
+};
+
+fn synthetic_pe(machine: u16) -> Vec<u8> {
+    let mut buf = vec![0_u8; 0x90];
+    buf[0] = b'M';
+    buf[1] = b'Z';
+    buf[0x3C..0x40].copy_from_slice(&0x80_u32.to_le_bytes());
+    buf[0x80..0x84].copy_from_slice(b"PE\0\0");
+    buf[0x84..0x86].copy_from_slice(&machine.to_le_bytes());
+    buf
+}
+
+#[test]
+fn install_and_uninstall_preserve_game_files() {
+    let root = std::env::temp_dir().join(format!("padbridge_inst_test_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let game_dir = root.join("CoolGame");
+    fs::create_dir_all(&game_dir).unwrap();
+
+    let exe_path = game_dir.join("CoolGame.exe");
+    fs::write(&exe_path, synthetic_pe(0x8664)).unwrap();
+    let fake_proxy = root.join("fake_proxy.dll");
+    fs::write(&fake_proxy, b"MZ-PROXY").unwrap();
+    let games_list = root.join("games.list");
+
+    let profile = MappingProfile::default_generic();
+    let req = ProxyInstallRequest {
+        folder: &game_dir,
+        exe_path: &exe_path,
+        arch: PeArch::X64,
+        active_profile: &profile,
+        games_list_path: &games_list,
+        installed_date: "2026-11-28",
+    };
+    let entry = install_with_proxy_source(&req, &fake_proxy, DEFAULT_PROXY_DLL_NAME).unwrap();
+
+    assert_eq!(entry.arch, "x64");
+    assert!(game_dir.join("xinput1_3.dll").is_file());
+    assert!(game_dir.join("padbridge.padbridge").is_file());
+    assert_eq!(load_games_list(&games_list).unwrap().len(), 1);
+
+    let removed = uninstall_from_game_folder(&entry, &games_list).unwrap();
+    assert_eq!(removed, 2);
+    assert!(!game_dir.join("xinput1_3.dll").exists());
+    assert!(!game_dir.join("padbridge.padbridge").exists());
+    assert!(exe_path.is_file());
+    assert!(load_games_list(&games_list).unwrap().is_empty());
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn rejects_uwp_arch_mismatch_and_readonly_target() {
+    let root = std::env::temp_dir().join(format!("padbridge_inst_err_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let uwp_dir = root.join("UwpGame");
+    fs::create_dir_all(&uwp_dir).unwrap();
+    fs::write(uwp_dir.join("AppxManifest.xml"), "<Package/>").unwrap();
+    let profile = MappingProfile::default_generic();
+    let games_list = root.join("games.list");
+    assert!(
+        install_to_game_folder(&uwp_dir, DEFAULT_PROXY_DLL_NAME, &profile, &games_list).is_err()
+    );
+
+    let x86_dir = root.join("OldGame32");
+    fs::create_dir_all(&x86_dir).unwrap();
+    let exe32 = x86_dir.join("OldGame.exe");
+    fs::write(&exe32, synthetic_pe(0x014C)).unwrap();
+    let fake_proxy = root.join("fake_proxy.dll");
+    fs::write(&fake_proxy, b"MZ-PROXY").unwrap();
+    let mismatch_req = ProxyInstallRequest {
+        folder: &x86_dir,
+        exe_path: &exe32,
+        arch: PeArch::X64,
+        active_profile: &profile,
+        games_list_path: &games_list,
+        installed_date: "2026-11-28",
+    };
+    assert!(install_with_proxy_source(&mismatch_req, &fake_proxy, DEFAULT_PROXY_DLL_NAME).is_err());
+
+    let ro_dir = root.join("ReadOnlyGame");
+    fs::create_dir_all(&ro_dir).unwrap();
+    let exe64 = ro_dir.join("Game64.exe");
+    fs::write(&exe64, synthetic_pe(0x8664)).unwrap();
+    let locked_dll = ro_dir.join("xinput1_3.dll");
+    fs::write(&locked_dll, b"LOCKED").unwrap();
+    let mut perms = fs::metadata(&locked_dll).unwrap().permissions();
+    perms.set_readonly(true);
+    fs::set_permissions(&locked_dll, perms).unwrap();
+
+    let ro_req = ProxyInstallRequest {
+        folder: &ro_dir,
+        exe_path: &exe64,
+        arch: PeArch::X64,
+        active_profile: &profile,
+        games_list_path: &games_list,
+        installed_date: "2026-11-28",
+    };
+    let ro_res = install_with_proxy_source(&ro_req, &fake_proxy, DEFAULT_PROXY_DLL_NAME);
+    assert!(ro_res.is_err());
+
+    let mut perms2 = fs::metadata(&locked_dll).unwrap().permissions();
+    #[allow(clippy::permissions_set_readonly_false)]
+    perms2.set_readonly(false);
+    let _ = fs::set_permissions(&locked_dll, perms2);
+    let _ = fs::remove_dir_all(&root);
+}

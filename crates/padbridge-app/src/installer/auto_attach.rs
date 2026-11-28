@@ -1,0 +1,125 @@
+use std::fs;
+use std::path::Path;
+
+use padbridge_core::pe::{detect_exe_arch, is_uwp_game_folder};
+
+const IGNORED_EXES: &[&str] = &[
+    "explorer.exe",
+    "steam.exe",
+    "steamwebhelper.exe",
+    "steamservice.exe",
+    "epicgameslauncher.exe",
+    "eadesktop.exe",
+    "eabackgroundservice.exe",
+    "origin.exe",
+    "galaxyclient.exe",
+    "chrome.exe",
+    "msedge.exe",
+    "firefox.exe",
+    "brave.exe",
+    "code.exe",
+    "antigravity.exe",
+    "devenv.exe",
+    "powershell.exe",
+    "pwsh.exe",
+    "cmd.exe",
+    "conhost.exe",
+    "windowsterminal.exe",
+    "taskmgr.exe",
+    "notepad.exe",
+    "discord.exe",
+    "obs64.exe",
+    "padbridge.exe",
+];
+
+pub fn has_anticheat_markers(folder: &Path) -> bool {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if name.contains("easyanticheat")
+            || name.contains("battleye")
+            || name.contains("eaanticheat")
+            || name.contains("vanguard")
+        {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn is_auto_attachable_game_exe(exe_path: &Path, own_pid: u32, fg_pid: u32) -> bool {
+    if own_pid == fg_pid || !exe_path.is_file() {
+        return false;
+    }
+    let Some(folder) = exe_path.parent() else {
+        return false;
+    };
+    if is_uwp_game_folder(folder) || has_anticheat_markers(folder) {
+        return false;
+    }
+
+    let full_lower = exe_path.to_string_lossy().to_ascii_lowercase();
+    if is_excluded_system_path(&full_lower) || is_ignored_executable(exe_path) {
+        return false;
+    }
+    if detect_exe_arch(exe_path).is_err() {
+        return false;
+    }
+
+    is_known_game_library_path(&full_lower) || has_game_engine_sibling_files(folder)
+}
+
+fn is_excluded_system_path(full_lower: &str) -> bool {
+    full_lower.contains("\\windows\\")
+        || full_lower.contains("\\windowsapps\\")
+        || full_lower.contains("\\appdata\\local\\programs\\")
+        || full_lower.contains("\\microsoft\\")
+        || full_lower.contains("\\google\\chrome\\")
+}
+
+fn is_ignored_executable(exe_path: &Path) -> bool {
+    let exe_name = exe_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    IGNORED_EXES.contains(&exe_name.as_str())
+        || exe_name.starts_with("unins")
+        || exe_name.contains("setup")
+        || exe_name.contains("installer")
+        || exe_name.contains("crash")
+}
+
+fn is_known_game_library_path(full_lower: &str) -> bool {
+    full_lower.contains("\\steamapps\\common\\")
+        || full_lower.contains("\\epic games\\")
+        || full_lower.contains("\\gog games\\")
+        || full_lower.contains("\\ea games\\")
+        || full_lower.contains("\\ubisoft game launcher\\games\\")
+        || full_lower.contains("\\games\\")
+}
+
+fn has_game_engine_sibling_files(folder: &Path) -> bool {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let n = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if n == "steam_appid.txt"
+            || n.starts_with("steam_api")
+            || n.starts_with("eossdk-")
+            || n == "unityplayer.dll"
+            || n.starts_with("oo2core_")
+            || n.starts_with("bink2")
+            || n.starts_with("amd_ags_")
+            || n.starts_with("nvngx_")
+            || n.starts_with("engine.render.")
+            || n == "d3dcompiler_47.dll"
+        {
+            return true;
+        }
+    }
+    false
+}
