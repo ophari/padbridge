@@ -36,6 +36,7 @@ name = "padbridge-proxy"
 version = "0.1.0"
 dependencies = [
  "padbridge-core",
+ "padbridge-ffi",
  "padbridge-xinput",
 ]
 
