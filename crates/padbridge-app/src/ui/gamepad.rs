@@ -500,8 +500,7 @@ fn draw_stick_cluster(
         1,
     );
 
-    let dx = (axis_x as f32 / 32767.0 * 17.0) as i32;
-    let dy = (-axis_y as f32 / 32767.0 * 17.0) as i32;
+    let (dx, dy) = stick_knob_offset(axis_x, axis_y, 17.0);
     let knob = Rect::new(cx + dx - 9, cy + dy - 9, 18, 18);
     ctx.canvas.draw_ellipse(
         knob,
@@ -626,6 +625,13 @@ fn draw_telemetry_bar(ctx: &mut UiCtx<'_, '_>, state: &AppState, bar: Rect) {
     );
 }
 
+fn stick_knob_offset(axis_x: i16, axis_y: i16, max_radius: f32) -> (i32, i32) {
+    // Cast to f32 BEFORE negating so `i16::MIN` (-32768) never wraps in 2's complement!
+    let dx = ((axis_x as f32 / 32768.0) * max_radius).round() as i32;
+    let dy = (-(axis_y as f32 / 32768.0) * max_radius).round() as i32;
+    (dx, dy)
+}
+
 fn control_style(
     pressed: bool,
     targeted: bool,
@@ -648,5 +654,22 @@ fn control_style(
             theme::OUTLINE_VARIANT,
             theme::ON_SURFACE_VARIANT,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::stick_knob_offset;
+
+    #[test]
+    fn stick_knob_handles_i16_min_down_and_left_without_overflow() {
+        // Full DOWN (LY = -32768) must move knob DOWN (+dy in screen coordinates)
+        assert_eq!(stick_knob_offset(0, i16::MIN, 17.0), (0, 17));
+        // Full UP (LY = +32767) must move knob UP (-dy in screen coordinates)
+        assert_eq!(stick_knob_offset(0, i16::MAX, 17.0), (0, -17));
+        // Full LEFT (LX = -32768) must move knob LEFT (-dx)
+        assert_eq!(stick_knob_offset(i16::MIN, 0, 17.0), (-17, 0));
+        // Full RIGHT (LX = +32767) must move knob RIGHT (+dx)
+        assert_eq!(stick_knob_offset(i16::MAX, 0, 17.0), (17, 0));
     }
 }
