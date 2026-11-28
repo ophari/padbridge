@@ -3,6 +3,7 @@ pub mod dialog;
 pub mod dinput;
 mod raw;
 pub mod shm;
+mod tray;
 pub mod window;
 
 pub use canvas::{Canvas, Color, Rect, TextAlign};

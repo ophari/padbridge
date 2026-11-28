@@ -102,7 +102,7 @@ public static class VanillaPeProbe {
             if (pid == targetPid && IsWindowVisible(h)) {
                 var cls = new StringBuilder(128);
                 GetClassName(h, cls, cls.Capacity);
-                if (cls.ToString() == "PadBridgePrototypeWindowClass") {
+                if (cls.ToString() == "PadBridgeWindowClass") {
                     found = h;
                     return false;
                 }
