@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -378,18 +378,53 @@ pub fn uninstall_from_game_folder(
     Ok(removed)
 }
 
+const MAX_ANTICHEAT_SCAN_DEPTH: usize = 6;
+
+const ANTICHEAT_MARKERS: &[&str] = &[
+    "easyanticheat",
+    "battleye",
+    "eaanticheat",
+    "vanguard",
+    "xigncode",
+    "gameguard",
+];
+
+fn is_anticheat_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    ANTICHEAT_MARKERS
+        .iter()
+        .any(|marker| lower.contains(marker))
+}
+
 pub fn has_anticheat_markers(folder: &Path) -> bool {
-    let Ok(entries) = fs::read_dir(folder) else {
+    let mut queue = VecDeque::new();
+    queue.push_back((folder.to_path_buf(), 0_usize));
+    while let Some((dir, depth)) = queue.pop_front() {
+        if scan_dir_for_anticheat(&dir, depth, &mut queue) {
+            return true;
+        }
+    }
+    false
+}
+
+fn scan_dir_for_anticheat(
+    dir: &Path,
+    depth: usize,
+    queue: &mut VecDeque<(PathBuf, usize)>,
+) -> bool {
+    let Ok(entries) = fs::read_dir(dir) else {
         return false;
     };
     for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-        if name.contains("easyanticheat")
-            || name.contains("battleye")
-            || name.contains("eaanticheat")
-            || name.contains("vanguard")
-        {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if is_anticheat_name(&name) {
             return true;
+        }
+        if depth < MAX_ANTICHEAT_SCAN_DEPTH
+            && let Ok(ft) = entry.file_type()
+            && ft.is_dir()
+        {
+            queue.push_back((entry.path(), depth + 1));
         }
     }
     false
@@ -742,6 +777,51 @@ mod tests {
         #[allow(clippy::permissions_set_readonly_false)]
         perms2.set_readonly(false);
         let _ = fs::set_permissions(&locked_dll, perms2);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn detects_anticheat_markers_recursively_in_subfolders() {
+        let root = std::env::temp_dir().join(format!("padbridge_ac_pos_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+
+        let cases = [
+            ("GameEacNested", "Binaries/Win64/EasyAntiCheat/launcher.cfg"),
+            ("GameBattlEye", "Engine/ThirdParty/BEService_BattlEye.exe"),
+            ("GameXigncode", "Bin/XignCode3/x3.xem"),
+            ("GameGuardGame", "Client/nProtect/GameGuard.des"),
+        ];
+
+        for (game_name, rel_path) in cases {
+            let game_dir = root.join(game_name);
+            let marker = game_dir.join(rel_path);
+            fs::create_dir_all(marker.parent().unwrap()).unwrap();
+            fs::write(&marker, b"marker").unwrap();
+            assert!(
+                has_anticheat_markers(&game_dir),
+                "expected anti-cheat detection for '{game_name}' ({rel_path})"
+            );
+        }
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn allows_clean_game_folder_and_missing_folder() {
+        let root = std::env::temp_dir().join(format!("padbridge_ac_neg_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+
+        let clean_game = root.join("CleanSinglePlayer");
+        let bin_dir = clean_game.join("Binaries").join("Win64");
+        let data_dir = clean_game.join("Data").join("Levels");
+        fs::create_dir_all(&bin_dir).unwrap();
+        fs::create_dir_all(&data_dir).unwrap();
+        fs::write(bin_dir.join("CleanGame.exe"), b"MZ").unwrap();
+        fs::write(data_dir.join("level01.pak"), b"DATA").unwrap();
+
+        assert!(!has_anticheat_markers(&clean_game));
+        assert!(!has_anticheat_markers(&root.join("DoesNotExist")));
+
         let _ = fs::remove_dir_all(&root);
     }
 }
