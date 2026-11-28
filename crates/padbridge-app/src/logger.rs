@@ -1,18 +1,18 @@
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
 use padbridge_ffi::now_iso_timestamp;
 
 pub const MAX_LOG_BYTES: u64 = 1_048_576;
 
-#[allow(dead_code)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum LogLevel {
     Error = 1,
     Warn = 2,
     Info = 3,
+    #[cfg(test)]
     Debug = 4,
 }
 
@@ -22,12 +22,12 @@ impl LogLevel {
             LogLevel::Error => "ERROR",
             LogLevel::Warn => "WARN",
             LogLevel::Info => "INFO",
+            #[cfg(test)]
             LogLevel::Debug => "DEBUG",
         }
     }
 }
 
-#[allow(dead_code)]
 pub struct FileLogger {
     path: PathBuf,
     max_level: LogLevel,
@@ -43,11 +43,6 @@ impl FileLogger {
             max_bytes: max_bytes.max(1024),
             lock: Mutex::new(()),
         }
-    }
-
-    #[allow(dead_code)]
-    pub fn path(&self) -> &Path {
-        &self.path
     }
 
     pub fn log(&self, level: LogLevel, message: &str) {
@@ -104,7 +99,6 @@ pub fn log_info(msg: &str) {
     }
 }
 
-#[allow(dead_code)]
 pub fn log_warn(msg: &str) {
     if let Some(l) = GLOBAL_LOGGER.get() {
         l.log(LogLevel::Warn, msg);

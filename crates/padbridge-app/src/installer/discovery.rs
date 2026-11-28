@@ -97,9 +97,12 @@ fn parse_appmanifest(content: &str) -> AppManifest {
     manifest
 }
 
+// Steamworks Common Redistributables is a shared runtime package, not a playable game.
+const STEAMWORKS_COMMON_REDIST_APPID: &str = "228980";
+
 fn should_skip_manifest(m: &AppManifest) -> bool {
     let lower_name = m.name.to_ascii_lowercase();
-    m.appid == "228980"
+    m.appid == STEAMWORKS_COMMON_REDIST_APPID
         || m.installdir.is_empty()
         || lower_name.contains("redistributable")
         || lower_name.contains("proton")
@@ -143,27 +146,29 @@ fn extract_vdf_kv(line: &str) -> Option<(&str, &str)> {
     Some((key, &val_rest[..val_end]))
 }
 
-fn find_steam_library_dirs() -> Vec<PathBuf> {
+fn steam_install_roots() -> Vec<PathBuf> {
     let mut roots = BTreeSet::new();
-    let candidates = [
-        r"C:\Program Files (x86)\Steam",
-        r"C:\Program Files\Steam",
-        r"C:\Steam",
-        r"D:\Steam",
-        r"D:\SteamLibrary",
-        r"E:\Steam",
-        r"E:\SteamLibrary",
-        r"F:\SteamLibrary",
-    ];
-    for c in candidates {
-        let p = PathBuf::from(c);
-        if p.join("steamapps").is_dir() {
-            roots.insert(p);
+    for var in ["ProgramFiles(x86)", "ProgramFiles"] {
+        if let Ok(base) = std::env::var(var) {
+            let candidate = PathBuf::from(base).join("Steam");
+            if candidate.join("steamapps").is_dir() {
+                roots.insert(candidate);
+            }
         }
     }
+    for fallback in [r"C:\Program Files (x86)\Steam", r"C:\Program Files\Steam"] {
+        let candidate = PathBuf::from(fallback);
+        if candidate.join("steamapps").is_dir() {
+            roots.insert(candidate);
+        }
+    }
+    roots.into_iter().collect()
+}
 
-    let initial: Vec<PathBuf> = roots.iter().cloned().collect();
-    for root in initial {
+fn find_steam_library_dirs() -> Vec<PathBuf> {
+    let mut roots = BTreeSet::new();
+    for root in steam_install_roots() {
+        roots.insert(root.clone());
         collect_vdf_libraries(
             &root.join("steamapps").join("libraryfolders.vdf"),
             &mut roots,

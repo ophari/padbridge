@@ -3,13 +3,11 @@ use padbridge_ffi::{Canvas, Color, Rect, TextAlign};
 use crate::ui::state::UiAction;
 use crate::ui::theme;
 
-#[allow(dead_code)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum ButtonVariant {
     Primary,
     Secondary,
     Warning,
-    Danger,
     Ghost,
 }
 
@@ -92,12 +90,6 @@ impl<'a, 'b> UiCtx<'a, 'b> {
                 theme::WARNING_CONTAINER,
                 theme::WARNING,
                 theme::ON_WARNING_CONTAINER,
-                true,
-            ),
-            ButtonVariant::Danger => (
-                theme::ERROR_CONTAINER,
-                theme::ERROR_BORDER,
-                theme::ON_ERROR_CONTAINER,
                 true,
             ),
             ButtonVariant::Ghost => (

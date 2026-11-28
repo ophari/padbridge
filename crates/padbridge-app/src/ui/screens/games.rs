@@ -1,6 +1,5 @@
 use std::collections::HashSet;
 
-use padbridge_core::pe::PeArch;
 use padbridge_ffi::{Rect, TextAlign};
 
 use crate::ui::components::{BadgeStyle, ButtonVariant, UiCtx};
@@ -203,8 +202,6 @@ pub fn draw(ctx: &mut UiCtx<'_, '_>, state: &AppState) {
         draw_game_card(ctx, row, expanded, Rect::new(x, cur_y, cw, card_h));
         cur_y += card_h + 10;
     }
-
-    let _ = PeArch::X64;
 }
 
 fn draw_game_card(ctx: &mut UiCtx<'_, '_>, row: &GameRowView, expanded: bool, card: Rect) {

@@ -78,7 +78,10 @@ Usage:
   padbridge install --game <dir>   Install XInput proxy DLL & profile into game folder
   padbridge test                   Poll 5 live samples from controller 1 through mapper
   padbridge --help                 Show this help
-  padbridge --version              Show version",
+  padbridge --version              Show version
+
+Environment variables:
+  PADBRIDGE_START_TAB              Initial GUI tab: devices | calibrate | mapping | games | diagnostics",
         env!("CARGO_PKG_VERSION")
     );
 }
