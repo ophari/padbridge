@@ -3,7 +3,7 @@ use padbridge_core::state::XboxButton;
 use padbridge_ffi::{Rect, TextAlign};
 
 use crate::ui::components::{ButtonVariant, UiCtx};
-use crate::ui::state::{AppState, MappingTarget, StickParam, UiAction};
+use crate::ui::state::{AppState, MappingTarget, ScreenTab, StickParam, UiAction};
 use crate::ui::theme;
 
 const PAGE_SPLIT: usize = 11;
@@ -15,18 +15,24 @@ pub fn draw(ctx: &mut UiCtx<'_, '_>, state: &AppState) {
     let cw = w - theme::PAD_X * 2;
     let y = theme::CONTENT_TOP;
 
-    let title = format!("Advanced Mapping Table — {}", state.active_device_name());
+    let title = format!("Ubah Mapping — {}", state.active_device_name());
     ctx.page_header(
         x,
         y,
-        cw - 210,
+        cw - 310,
         &title,
-        "Click any binding row to capture a physical input, or tune analog stick deadzones & curves.",
+        "Klik baris tombol untuk ubah, atau atur sensitivitas analog. Semua perubahan tersimpan otomatis.",
     );
 
     ctx.button(
-        Rect::new(x + cw - 196, y + 8, 196, 36),
-        "Guided Calibrate Wizard",
+        Rect::new(x + cw - 294, y + 8, 108, 36),
+        "Kembali",
+        ButtonVariant::Secondary,
+        UiAction::SelectTab(ScreenTab::Calibrate),
+    );
+    ctx.button(
+        Rect::new(x + cw - 176, y + 8, 176, 36),
+        "Mulai Panduan",
         ButtonVariant::Primary,
         UiAction::StartWizard,
     );
@@ -175,37 +181,15 @@ fn draw_stick_column(ctx: &mut UiCtx<'_, '_>, state: &AppState, area: Rect) {
         state.profile.right_stick,
     );
 
-    // 3-column bottom action row: Save Profile | Reload | Reset Defaults
-    let btn_y = area.y + (card_h + gap) * 2 + 4;
-    let btn_gap = 10;
-    let btn_w = (area.w - btn_gap * 2) / 3;
-    let save_lbl = if state.profile_dirty {
-        "Save Profile *"
-    } else {
-        "Save Profile"
-    };
-    ctx.button(
-        Rect::new(area.x, btn_y, btn_w, 38),
-        save_lbl,
-        ButtonVariant::Primary,
-        UiAction::SaveProfile,
-    );
-    ctx.button(
-        Rect::new(area.x + btn_w + btn_gap, btn_y, btn_w, 38),
-        "Reload",
-        ButtonVariant::Secondary,
-        UiAction::ReloadProfile,
-    );
-    ctx.button(
-        Rect::new(
-            area.x + (btn_w + btn_gap) * 2,
-            btn_y,
-            area.w - (btn_w + btn_gap) * 2,
-            38,
-        ),
-        "Reset Defaults",
-        ButtonVariant::Secondary,
-        UiAction::ResetProfile,
+    // Auto-save note (no manual Save / Reload / Reset buttons per B5)
+    let note_y = area.y + (card_h + gap) * 2 + 8;
+    ctx.canvas.draw_text(
+        Rect::new(area.x + 4, note_y, area.w - 8, 24),
+        "Perubahan tersimpan otomatis.",
+        12,
+        false,
+        theme::ON_SURFACE_MUTED,
+        TextAlign::Left,
     );
 }
 

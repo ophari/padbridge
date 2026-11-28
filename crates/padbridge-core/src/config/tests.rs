@@ -2,8 +2,8 @@ use std::fs;
 
 use crate::calibration::AxisCalibration;
 use crate::config::{
-    find_matching_profile, parse_profile_str, profile_filename_for_device, save_profile_file,
-    serialize_profile,
+    find_matching_profile, find_matching_profile_with_warnings, parse_profile_str,
+    profile_filename_for_device, save_profile_file, serialize_profile,
 };
 use crate::mapping::{MappingProfile, PhysicalSource};
 use crate::state::{DeviceInfo, DeviceStatus, RawAxisId, XboxButton};

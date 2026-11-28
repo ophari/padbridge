@@ -23,35 +23,35 @@ pub fn rescan_games(state: &mut AppState, rt: &RuntimeHandle) {
     state.installed_games = load_games_list(&rt.games_list_path).unwrap_or_default();
     state.discovered_games = discover_installed_games();
     state.status_message = format!(
-        "Scanned games: {} discovered, {} bridged.",
+        "Ditemukan {} game ({} aktif).",
         state.discovered_games.len(),
         state.installed_games.len()
     );
 }
 
 pub fn add_custom_game(state: &mut AppState, rt: &RuntimeHandle, window: &WindowHandle) {
-    let Some(exe) = pick_game_exe_dialog(window, "Select Game Executable (.exe)") else {
+    let Some(exe) = pick_game_exe_dialog(window, "Pilih file game (.exe)") else {
         return;
     };
     if let Some(folder) = exe.parent()
         && has_anticheat_markers(folder)
     {
         state.status_message =
-            "Blocked: anti-cheat detected in selected game folder (unsafe to bridge).".to_string();
+            "Ditolak: game ber-anti-cheat tidak diaktifkan agar aman dari ban.".to_string();
         return;
     }
     match install_to_game_target(&exe, &state.profile, &rt.games_list_path) {
         Ok(entry) => {
             state.installed_games = load_games_list(&rt.games_list_path).unwrap_or_default();
-            state.status_message = format!(
-                "Bridged '{}' ({}) with local XInput proxy DLLs.",
+            state.status_message = format!("'{}' aktif — siap main.", entry.name);
+            logger::log_info(&format!(
+                "Activated '{}' ({}) via custom .exe",
                 entry.name, entry.arch
-            );
-            logger::log_info(&state.status_message);
+            ));
         }
         Err(err) => {
-            logger::log_error(&format!("Custom game bridge failed: {err}"));
-            state.status_message = format!("Bridge failed: {err}");
+            logger::log_error(&format!("Custom game activation failed: {err}"));
+            state.status_message = "Gagal mengaktifkan game ini.".to_string();
         }
     }
 }
@@ -73,18 +73,18 @@ pub fn toggle_game_by_key(state: &mut AppState, rt: &RuntimeHandle, key: &str) {
         match uninstall_from_game_folder(&entry, &rt.games_list_path) {
             Ok(_) => {
                 state.installed_games = load_games_list(&rt.games_list_path).unwrap_or_default();
-                state.status_message = format!("Disabled PadBridge for '{}'.", entry.name);
+                state.status_message = format!("'{}' dinonaktifkan.", entry.name);
                 logger::log_info(&state.status_message);
             }
             Err(err) => {
                 logger::log_error(&format!("Uninstall failed: {err}"));
-                state.status_message = format!("Disable failed: {err}");
+                state.status_message = "Gagal menonaktifkan game.".to_string();
             }
         }
     } else {
         if row.has_anticheat == Some(true) {
             state.status_message = format!(
-                "Skipped '{}': anti-cheat detected (online anti-cheat games are blocked).",
+                "'{}' dilewati: game ber-anti-cheat tidak diaktifkan.",
                 row.name
             );
             return;
@@ -93,13 +93,12 @@ pub fn toggle_game_by_key(state: &mut AppState, rt: &RuntimeHandle, key: &str) {
         match install_to_game_target(target, &state.profile, &rt.games_list_path) {
             Ok(entry) => {
                 state.installed_games = load_games_list(&rt.games_list_path).unwrap_or_default();
-                state.status_message =
-                    format!("Enabled PadBridge for '{}' ({}).", entry.name, entry.arch);
-                logger::log_info(&state.status_message);
+                state.status_message = format!("'{}' aktif — siap main.", entry.name);
+                logger::log_info(&format!("Activated '{}' ({})", entry.name, entry.arch));
             }
             Err(err) => {
                 logger::log_error(&format!("Enable game failed: {err}"));
-                state.status_message = format!("Enable failed: {err}");
+                state.status_message = "Gagal mengaktifkan game.".to_string();
             }
         }
     }
@@ -135,7 +134,7 @@ pub fn enable_all_games(state: &mut AppState, rt: &RuntimeHandle) {
 
     state.installed_games = load_games_list(&rt.games_list_path).unwrap_or_default();
     state.status_message = format!(
-        "Enable All complete: {enabled} newly bridged ({skipped_ac} anti-cheat skipped, {failed} failed)."
+        "Selesai: {enabled} game diaktifkan ({skipped_ac} anti-cheat dilewati, {failed} gagal)."
     );
 }
 
@@ -154,17 +153,17 @@ pub fn disable_all_games(state: &mut AppState, rt: &RuntimeHandle) {
     }
     state.installed_games = load_games_list(&rt.games_list_path).unwrap_or_default();
     state.status_message = if failed == 0 {
-        format!("Disabled PadBridge on {removed} game(s).")
+        format!("{removed} game dinonaktifkan.")
     } else {
-        format!("Disabled PadBridge on {removed} game(s) ({failed} failed — see log).")
+        format!("{removed} game dinonaktifkan ({failed} gagal — cek log).")
     };
 }
 
 pub fn open_game_folder(state: &mut AppState, folder: &str) {
     if open_folder_in_explorer(Path::new(folder)) {
-        state.status_message = format!("Opened folder: {folder}");
+        state.status_message = format!("Folder dibuka: {folder}");
     } else {
-        state.status_message = format!("Could not open folder: {folder}");
+        state.status_message = format!("Tidak bisa membuka folder: {folder}");
     }
 }
 
@@ -192,8 +191,7 @@ pub fn poll_auto_attach(state: &mut AppState, rt: &mut RuntimeHandle) -> bool {
         changed = true;
 
         if has_anticheat_markers(folder) {
-            state.status_message =
-                format!("Auto-Attach skipped '{exe_name}' (anti-cheat detected).");
+            state.status_message = format!("'{exe_name}' dilewati karena memakai anti-cheat.");
             continue;
         }
         let folder_str = folder.to_string_lossy();
@@ -207,11 +205,8 @@ pub fn poll_auto_attach(state: &mut AppState, rt: &mut RuntimeHandle) -> bool {
         match install_to_game_target(&exe_path, &state.profile, &rt.games_list_path) {
             Ok(entry) => {
                 state.installed_games = load_games_list(&rt.games_list_path).unwrap_or_default();
-                state.status_message = format!(
-                    "Auto-Attached '{}' ({}) — XInput proxy DLLs ready!",
-                    entry.name, entry.arch
-                );
-                logger::log_info(&state.status_message);
+                state.status_message = format!("'{}' otomatis tersambung — siap main!", entry.name);
+                logger::log_info(&format!("Auto-Attached '{}' ({})", entry.name, entry.arch));
             }
             Err(err) => {
                 logger::log_error(&format!("Auto-Attach failed for '{exe_name}': {err}"));
@@ -284,7 +279,7 @@ mod tests {
 
         disable_all_games(&mut state, &rt);
         assert!(
-            state.status_message.contains("1 game(s)") && state.status_message.contains("1 failed"),
+            state.status_message.contains("1 game") && state.status_message.contains("1 gagal"),
             "unexpected status: {}",
             state.status_message
         );
@@ -319,7 +314,7 @@ mod tests {
 
         enable_all_games(&mut state, &rt);
         assert!(state.installed_games.is_empty());
-        assert!(state.status_message.contains("1 anti-cheat skipped"));
+        assert!(state.status_message.contains("1 anti-cheat dilewati"));
 
         state.auto_attach = false;
         assert!(!poll_auto_attach(&mut state, &mut rt));
@@ -360,7 +355,7 @@ mod tests {
         disable_all_games(&mut state, &rt);
         assert!(state.installed_games.is_empty());
         assert!(!dll.exists());
-        assert!(state.status_message.contains("1 game(s)"));
+        assert!(state.status_message.contains("1 game"));
 
         let _ = fs::remove_dir_all(&base);
     }

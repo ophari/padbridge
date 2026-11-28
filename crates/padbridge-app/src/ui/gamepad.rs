@@ -612,7 +612,7 @@ fn draw_telemetry_bar(ctx: &mut UiCtx<'_, '_>, state: &AppState, bar: Rect) {
         format!("{}deg", raw.povs[0] / 100)
     };
     let raw_line = format!(
-        "Raw DirectInput:  Btn=[{btn_str}]   POV={pov}   X={}  Y={}  Z={}  RZ={}",
+        "Input stik:  Tombol=[{btn_str}]   Arah={pov}   X={}  Y={}  Z={}  RZ={}",
         raw.axes[0], raw.axes[1], raw.axes[2], raw.axes[5]
     );
     ctx.canvas.draw_mono_text(

@@ -16,7 +16,6 @@ pub enum BadgeStyle {
     Success,
     Warning,
     Error,
-    Primary,
     Neutral,
 }
 
@@ -339,7 +338,6 @@ fn badge_colors(style: BadgeStyle) -> (Color, Color, Color) {
             theme::ON_ERROR_CONTAINER,
             theme::ON_ERROR_CONTAINER,
         ),
-        BadgeStyle::Primary => (theme::PRIMARY_CONTAINER, theme::PRIMARY, theme::PRIMARY),
         BadgeStyle::Neutral => (
             theme::SURFACE_HIGH,
             theme::ON_SURFACE_VARIANT,

@@ -17,36 +17,33 @@ pub enum ScreenTab {
     Calibrate,
     Mapping,
     Games,
-    Diagnostics,
 }
 
 impl ScreenTab {
-    pub const ALL: [Self; 5] = [
-        Self::Devices,
-        Self::Calibrate,
-        Self::Mapping,
-        Self::Games,
-        Self::Diagnostics,
-    ];
+    /// Only primary tabs are rendered in the top tab bar (`Calibrate` and `Mapping` are
+    /// secondary repair screens opened from inside the repair flow, not from the tab bar).
+    pub const ALL: [Self; 2] = [Self::Devices, Self::Games];
 
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Devices => "Devices",
-            Self::Calibrate => "Calibrate & Test",
-            Self::Mapping => "Advanced Map",
-            Self::Games => "Games",
-            Self::Diagnostics => "Diagnostics",
+            Self::Devices => "Stik",
+            Self::Calibrate => "Perbaiki",
+            Self::Mapping => "Ubah Mapping",
+            Self::Games => "Game",
         }
     }
 
+    /// Reads `PADBRIDGE_START_TAB` (`devices` or `games`).
+    /// Note: `calibrate`, `mapping`, and `diagnostics` are no longer supported as start tabs.
     pub fn from_env() -> Option<Self> {
         let val = std::env::var("PADBRIDGE_START_TAB").ok()?;
+        Self::parse_env_tab(&val)
+    }
+
+    pub(crate) fn parse_env_tab(val: &str) -> Option<Self> {
         match val.to_ascii_lowercase().as_str() {
             "devices" => Some(Self::Devices),
-            "calibrate" | "test" => Some(Self::Calibrate),
-            "mapping" | "map" => Some(Self::Mapping),
             "games" => Some(Self::Games),
-            "diagnostics" | "diag" => Some(Self::Diagnostics),
             _ => None,
         }
     }
@@ -268,7 +265,6 @@ pub enum UiAction {
     ToggleGameByKey(String),
     ToggleGameDetails(String),
     OpenGameFolder(String),
-    CopyDiagnostics,
 }
 
 #[derive(Clone, Debug)]
@@ -307,12 +303,11 @@ pub struct AppState {
     pub expanded_games: HashSet<String>,
     pub last_active_exe: String,
     pub profiles_dir: PathBuf,
-    pub log_path: PathBuf,
     pub status_message: String,
 }
 
 impl AppState {
-    pub fn new(profiles_dir: PathBuf, log_path: PathBuf) -> Self {
+    pub fn new(profiles_dir: PathBuf, _log_path: PathBuf) -> Self {
         Self {
             tab: ScreenTab::from_env().unwrap_or(ScreenTab::Devices),
             dinput_available: is_dinput8_available(),
@@ -336,8 +331,7 @@ impl AppState {
             expanded_games: HashSet::new(),
             last_active_exe: String::new(),
             profiles_dir,
-            log_path,
-            status_message: "Ready".to_string(),
+            status_message: "Colok stik lo".to_string(),
         }
     }
 
@@ -352,6 +346,24 @@ impl AppState {
         self.devices
             .get(self.selected_device)
             .map(|d| d.name.as_str())
-            .unwrap_or("No Controller Selected")
+            .unwrap_or("Belum ada stik")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tab_bar_contains_only_devices_and_games() {
+        assert_eq!(ScreenTab::ALL, [ScreenTab::Devices, ScreenTab::Games]);
+        assert_eq!(
+            ScreenTab::parse_env_tab("devices"),
+            Some(ScreenTab::Devices)
+        );
+        assert_eq!(ScreenTab::parse_env_tab("games"), Some(ScreenTab::Games));
+        assert_eq!(ScreenTab::parse_env_tab("calibrate"), None);
+        assert_eq!(ScreenTab::parse_env_tab("mapping"), None);
+        assert_eq!(ScreenTab::parse_env_tab("diagnostics"), None);
     }
 }

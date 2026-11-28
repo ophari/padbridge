@@ -139,7 +139,11 @@ fn detects_anticheat_markers_recursively_including_xigncode_and_gameguard() {
 
     let clean_game = root.join("CleanIndie");
     fs::create_dir_all(clean_game.join("Data").join("Assets")).unwrap();
-    fs::write(clean_game.join("Data").join("Assets").join("level.pak"), b"ok").unwrap();
+    fs::write(
+        clean_game.join("Data").join("Assets").join("level.pak"),
+        b"ok",
+    )
+    .unwrap();
     assert!(!has_anticheat_markers(&clean_game));
 
     let _ = fs::remove_dir_all(&root);

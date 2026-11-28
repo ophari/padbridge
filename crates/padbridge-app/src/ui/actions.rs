@@ -1,11 +1,12 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
+use padbridge_core::calibration::DeviceCalibration;
 use padbridge_core::config::{profile_filename_for_device, save_profile_file};
 use padbridge_core::games_store::load_games_list;
 use padbridge_core::mapping::{MappingProfile, map_input};
 use padbridge_core::state::{DeviceInfo, DeviceStatus};
-use padbridge_ffi::{WindowHandle, copy_text_to_clipboard};
+use padbridge_ffi::WindowHandle;
 use padbridge_input::{DirectInputManager, PollRate};
 use padbridge_xinput::XInputGamepad;
 
@@ -24,6 +25,7 @@ pub struct RuntimeHandle {
     pub active_profile_path: Option<PathBuf>,
     pub games_list_path: PathBuf,
     pub seen_pids: HashSet<u32>,
+    pub auto_centered_guids: HashSet<String>,
     pub tick: u64,
 }
 
@@ -35,6 +37,7 @@ impl RuntimeHandle {
             active_profile_path: None,
             games_list_path: default_games_list_path(),
             seen_pids: HashSet::new(),
+            auto_centered_guids: HashSet::new(),
             tick: 0,
         }
     }
@@ -57,6 +60,7 @@ pub fn init_runtime(state: &mut AppState, rt: &mut RuntimeHandle, window: &Windo
     ensure_mapper_started(state, rt, window);
     sync_devices_from_runtime(state, rt);
     let _ = load_profile_for_selected_device(state, rt);
+    auto_center_new_devices(state, rt);
 }
 
 pub fn tick_runtime(state: &mut AppState, rt: &mut RuntimeHandle, window: &WindowHandle) -> bool {
@@ -81,6 +85,8 @@ pub fn tick_runtime(state: &mut AppState, rt: &mut RuntimeHandle, window: &Windo
                     if state.selected_device >= state.devices.len() && !state.devices.is_empty() {
                         state.selected_device = 0;
                     }
+                    let _ = load_profile_for_selected_device(state, rt);
+                    auto_center_new_devices(state, rt);
                     needs_repaint = true;
                 }
             }
@@ -128,10 +134,6 @@ pub fn tick_runtime(state: &mut AppState, rt: &mut RuntimeHandle, window: &Windo
         needs_repaint = true;
     }
 
-    if state.tab == ScreenTab::Diagnostics && rt.tick.is_multiple_of(15) {
-        needs_repaint = true;
-    }
-
     needs_repaint
 }
 
@@ -140,41 +142,35 @@ fn select_device_action(state: &mut AppState, rt: &mut RuntimeHandle, idx: usize
         state.selected_device = idx;
         let note = load_profile_for_selected_device(state, rt);
         state.status_message =
-            note.unwrap_or_else(|| format!("Selected controller {}", state.active_device_name()));
+            note.unwrap_or_else(|| format!("Stik dipilih: {}", state.active_device_name()));
     }
 }
 
 fn toggle_device_slot_action(state: &mut AppState, idx: usize) {
     if !state.disabled_slots.remove(&idx) {
         state.disabled_slots.insert(idx);
-        state.status_message = format!("Paused Slot {}", idx + 1);
+        state.status_message = format!("Player {} dijeda", idx + 1);
     } else {
-        state.status_message = format!("Enabled Slot {}", idx + 1);
+        state.status_message = format!("Player {} aktif", idx + 1);
     }
 }
 
 fn handle_profile_action(state: &mut AppState, rt: &mut RuntimeHandle, action: UiAction) {
     match action {
         UiAction::AdjustStick { left, param, delta } => {
-            capture::adjust_stick(&mut state.profile, left, param, delta);
-            state.profile_dirty = true;
-            if let Some(svc) = &rt.mapper {
-                svc.update_profile(state.profile.clone());
-            }
-            state.status_message =
-                "Updated stick settings (click Save Profile to persist)".to_string();
+            apply_stick_adjustment(state, rt, left, param, delta);
         }
         UiAction::SaveProfile => match persist_and_sync_profile(state, rt) {
-            Ok(path) => state.status_message = format!("Saved profile to '{}'", path.display()),
+            Ok(_) => state.status_message = "Pengaturan stik tersimpan.".to_string(),
             Err(err) => {
                 logger::log_error(&format!("Save profile error: {err}"));
-                state.status_message = format!("Save failed: {err}");
+                state.status_message = "Gagal menyimpan pengaturan stik.".to_string();
             }
         },
         UiAction::ReloadProfile => {
             let note = load_profile_for_selected_device(state, rt);
             state.status_message =
-                note.unwrap_or_else(|| "Reloaded default profile for controller".to_string());
+                note.unwrap_or_else(|| "Pengaturan stik dimuat ulang.".to_string());
         }
         UiAction::ResetProfile => {
             state.profile = state
@@ -182,11 +178,12 @@ fn handle_profile_action(state: &mut AppState, rt: &mut RuntimeHandle, action: U
                 .get(state.selected_device)
                 .map(MappingProfile::for_device)
                 .unwrap_or_else(MappingProfile::default_generic);
-            state.profile_dirty = true;
-            if let Some(svc) = &rt.mapper {
-                svc.update_profile(state.profile.clone());
-            }
-            state.status_message = "Reset controller mapping to defaults".to_string();
+            persist_profile_with_status(
+                state,
+                rt,
+                Some("Pengaturan stik dikembalikan ke awal."),
+                "Gagal menyimpan pengaturan",
+            );
         }
         _ => {}
     }
@@ -202,7 +199,7 @@ pub fn handle_action(
         UiAction::SelectTab(tab) => state.tab = tab,
         UiAction::HideToTray => {
             window.hide();
-            state.status_message = "Minimized to system tray".to_string();
+            state.status_message = "Disembunyikan ke tray".to_string();
         }
         UiAction::RefreshDevices => refresh_devices(state, rt, window),
         UiAction::SelectDevice(idx) => select_device_action(state, rt, idx),
@@ -219,8 +216,8 @@ pub fn handle_action(
                 persist_profile_with_status(
                     state,
                     rt,
-                    Some("Guided Calibration complete and saved."),
-                    "Calibration complete, but save failed",
+                    Some("Panduan selesai dan tersimpan."),
+                    "Panduan selesai, tetapi gagal menyimpan",
                 );
             }
         }
@@ -229,8 +226,8 @@ pub fn handle_action(
             persist_profile_with_status(
                 state,
                 rt,
-                Some("Guided Calibration finished and saved."),
-                "Calibration finished, but save failed",
+                Some("Panduan selesai dan tersimpan."),
+                "Panduan selesai, tetapi gagal menyimpan",
             );
         }
         UiAction::BeginCapture(target) => capture::start_single_capture(state, target),
@@ -244,9 +241,9 @@ pub fn handle_action(
         UiAction::ToggleAutoAttach => {
             state.auto_attach = !state.auto_attach;
             state.status_message = if state.auto_attach {
-                "Auto-Attach Active Game enabled".to_string()
+                "Sambung otomatis game aktif".to_string()
             } else {
-                "Auto-Attach Active Game paused".to_string()
+                "Sambung otomatis game dijeda".to_string()
             };
         }
         UiAction::ToggleGameDetails(key) => {
@@ -260,7 +257,6 @@ pub fn handle_action(
         UiAction::DisableAllGames => games_actions::disable_all_games(state, rt),
         UiAction::ToggleGameByKey(key) => games_actions::toggle_game_by_key(state, rt, &key),
         UiAction::OpenGameFolder(folder) => games_actions::open_game_folder(state, &folder),
-        UiAction::CopyDiagnostics => copy_diagnostics(state),
     }
     window.invalidate();
 }
@@ -282,16 +278,17 @@ pub fn ensure_mapper_started(state: &mut AppState, rt: &mut RuntimeHandle, windo
                 .filter(|d| d.status == DeviceStatus::Connected)
                 .count();
             rt.mapper = Some(svc);
-            state.status_message = format!(
-                "Mapper running at {} Hz ({connected} controller(s) ready)",
-                rate.hz()
-            );
-            window.set_tray_tooltip(&format!("PadBridge — Running ({} Hz)", rate.hz()));
+            state.status_message = if connected > 0 {
+                format!("Siap main ({connected} stik terhubung)")
+            } else {
+                "Colok stik lo".to_string()
+            };
+            window.set_tray_tooltip("PadBridge — Siap main");
         }
         Err(err) => {
             state.mapper_running = false;
             logger::log_error(&format!("Failed to start mapper: {err}"));
-            state.status_message = format!("Failed to start mapper: {err}");
+            state.status_message = "Stik tidak terdeteksi".to_string();
         }
     }
 }
@@ -301,8 +298,8 @@ pub fn toggle_mapper(state: &mut AppState, rt: &mut RuntimeHandle, window: &Wind
         rt.stop_mapper();
         state.mapper_running = false;
         state.telemetry = MapperTelemetry::default();
-        state.status_message = "Mapper stopped and shared memory cleared.".to_string();
-        window.set_tray_tooltip("PadBridge — Stopped");
+        state.status_message = "PadBridge dijeda.".to_string();
+        window.set_tray_tooltip("PadBridge — Dijeda");
     } else {
         ensure_mapper_started(state, rt, window);
         let _ = load_profile_for_selected_device(state, rt);
@@ -333,7 +330,11 @@ fn refresh_devices(state: &mut AppState, rt: &mut RuntimeHandle, window: &Window
             .iter()
             .filter(|d| d.status == DeviceStatus::Connected)
             .count();
-        state.status_message = format!("DirectInput: {connected} controller(s) connected.");
+        state.status_message = if connected > 0 {
+            format!("Siap main ({connected} stik terhubung)")
+        } else {
+            "Colok stik lo".to_string()
+        };
         return;
     }
     let mgr = rt
@@ -342,12 +343,16 @@ fn refresh_devices(state: &mut AppState, rt: &mut RuntimeHandle, window: &Window
     match mgr.refresh_devices(Some(window)) {
         Ok(sum) => {
             state.devices = mgr.devices();
-            state.status_message = format!(
-                "DirectInput: {} controller(s) connected.",
-                sum.total_connected
-            );
+            state.status_message = if sum.total_connected > 0 {
+                format!("Siap main ({} stik terhubung)", sum.total_connected)
+            } else {
+                "Colok stik lo".to_string()
+            };
         }
-        Err(err) => state.status_message = format!("Device scan error: {err}"),
+        Err(err) => {
+            logger::log_error(&format!("Device scan error: {err}"));
+            state.status_message = "Stik tidak terdeteksi".to_string();
+        }
     }
 }
 
@@ -365,8 +370,8 @@ fn cycle_poll_rate(state: &mut AppState, rt: &mut RuntimeHandle, window: &Window
     if let Some(mgr) = &mut rt.fallback_input {
         mgr.set_poll_rate(state.poll_rate);
     }
-    window.set_tray_tooltip(&format!("PadBridge — {} Hz", state.poll_rate.hz()));
-    state.status_message = format!("Poll rate set to {} Hz", state.poll_rate.hz());
+    window.set_tray_tooltip("PadBridge — Siap main");
+    state.status_message = "Pengaturan stik diperbarui.".to_string();
 }
 
 fn zero_stick_center(state: &mut AppState, rt: &mut RuntimeHandle, window: &WindowHandle) {
@@ -398,11 +403,11 @@ fn zero_stick_center(state: &mut AppState, rt: &mut RuntimeHandle, window: &Wind
         persist_profile_with_status(
             state,
             rt,
-            Some("Zeroed stick centers and saved calibration."),
-            "Zeroed stick centers, but save failed",
+            Some("Posisi tengah stik disesuaikan dan tersimpan."),
+            "Posisi tengah disesuaikan, tetapi gagal menyimpan",
         );
     } else {
-        state.status_message = "No active controller available to zero stick center.".to_string();
+        state.status_message = "Belum ada stik yang terhubung.".to_string();
     }
 }
 
@@ -460,7 +465,7 @@ pub fn load_profile_for_selected_device(
         String::new()
     } else {
         format!(
-            " ({} corrupt profile(s) skipped — see log)",
+            " ({} pengaturan rusak dilewati — cek log)",
             resolved.warnings.len()
         )
     };
@@ -479,7 +484,7 @@ pub fn load_profile_for_selected_device(
             svc.update_poll_rate(state.poll_rate);
             svc.update_profile(state.profile.clone());
         }
-        Some(format!("Loaded profile '{}'{warn_note}", path.display()))
+        Some(format!("Pengaturan stik dimuat.{warn_note}"))
     } else {
         rt.active_profile_path = Some(state.profiles_dir.join(profile_filename_for_device(dev)));
         if let Some(svc) = &rt.mapper {
@@ -488,36 +493,48 @@ pub fn load_profile_for_selected_device(
         if warn_note.is_empty() {
             None
         } else {
-            Some(format!("Using default profile{warn_note}"))
+            Some(format!("Memakai pengaturan bawaan.{warn_note}"))
         }
     }
 }
 
-fn copy_diagnostics(state: &mut AppState) {
-    let mut text = format!(
-        "PadBridge v{}\nDirectInput: {}\nPoll Rate: {} Hz\nMapper Running: {}\nProfiles Dir: {}\nLog File: {}\nDevices ({}):\n",
-        env!("CARGO_PKG_VERSION"),
-        state.dinput_available,
-        state.poll_rate.hz(),
-        state.mapper_running,
-        state.profiles_dir.display(),
-        state.log_path.display(),
-        state.devices.len()
-    );
-    for (i, d) in state.devices.iter().enumerate() {
-        text.push_str(&format!(
-            "  Slot {}: {} (VID:{:04X} PID:{:04X}) GUID={}\n",
-            i + 1,
-            d.name,
-            d.vid,
-            d.pid,
-            d.guid
-        ));
+pub fn apply_stick_adjustment(
+    state: &mut AppState,
+    rt: &mut RuntimeHandle,
+    left: bool,
+    param: crate::ui::state::StickParam,
+    delta: i32,
+) {
+    capture::adjust_stick(&mut state.profile, left, param, delta);
+    match persist_and_sync_profile(state, rt) {
+        Ok(_) => state.status_message = "Pengaturan stik tersimpan otomatis.".to_string(),
+        Err(err) => {
+            logger::log_error(&format!("Auto-save stick settings failed: {err}"));
+            state.status_message = format!("Gagal menyimpan pengaturan: {err}");
+        }
     }
-    if copy_text_to_clipboard(&text) {
-        state.status_message = "Diagnostics copied to clipboard!".to_string();
-    } else {
-        state.status_message = "Failed to open Windows clipboard.".to_string();
+}
+
+fn auto_center_new_devices(state: &mut AppState, rt: &mut RuntimeHandle) {
+    let Some(dev) = state.devices.get(state.selected_device) else {
+        return;
+    };
+    if dev.status != DeviceStatus::Connected || dev.guid.is_empty() {
+        return;
+    }
+    let key = dev.guid.to_ascii_lowercase();
+    if !rt.auto_centered_guids.insert(key) {
+        return;
+    }
+    if state.profile.calibration != DeviceCalibration::default() {
+        return;
+    }
+    if let Some(svc) = &rt.mapper
+        && svc.is_running()
+        && let Some(cal) = svc.calibrate_center(state.selected_device)
+    {
+        state.profile.calibration = cal;
+        let _ = persist_and_sync_profile(state, rt);
     }
 }
 
@@ -528,7 +545,50 @@ mod tests {
     use padbridge_core::mapping::PhysicalSource;
     use padbridge_core::state::XboxButton;
 
+    use crate::ui::state::StickParam;
+
     use super::*;
+
+    #[test]
+    fn stick_adjustment_auto_saves_and_persists_after_restart() {
+        let base =
+            std::env::temp_dir().join(format!("padbridge_b5_autosave_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let profiles_dir = base.join("profiles");
+
+        let dev = DeviceInfo {
+            id: "dinput-1".to_string(),
+            name: "Twin USB Gamepad".to_string(),
+            vid: 0x0810,
+            pid: 0x0001,
+            guid: "{11111111-2222-3333-4444-555555555555}".to_string(),
+            button_count: 12,
+            axis_count: 4,
+            pov_count: 1,
+            supports_ff: false,
+            status: DeviceStatus::Connected,
+        };
+
+        let mut state = AppState::new(profiles_dir.clone(), base.join("padbridge.log"));
+        state.devices = vec![dev.clone()];
+        let mut rt = RuntimeHandle::new();
+        rt.games_list_path = base.join("games.list");
+
+        apply_stick_adjustment(&mut state, &mut rt, true, StickParam::InvertX, 0);
+        assert!(state.profile.left_stick.invert_x);
+        assert!(!state.profile_dirty);
+
+        // Simulate app restart with fresh AppState + RuntimeHandle
+        let mut restarted = AppState::new(profiles_dir, base.join("padbridge.log"));
+        restarted.devices = vec![dev];
+        let mut restarted_rt = RuntimeHandle::new();
+        restarted_rt.games_list_path = base.join("games.list");
+        let loaded = load_profile_for_selected_device(&mut restarted, &mut restarted_rt);
+        assert!(loaded.is_some());
+        assert!(restarted.profile.left_stick.invert_x);
+
+        let _ = fs::remove_dir_all(&base);
+    }
 
     #[test]
     fn persist_profile_with_status_reports_failure_instead_of_claiming_saved() {
@@ -642,6 +702,5 @@ mod tests {
         assert!(rt.active_profile_path.is_some());
 
         let _ = fs::remove_dir_all(&base);
->>>>>>> refactor/a12-split-long-functions-and-proxy
     }
 }

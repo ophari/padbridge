@@ -384,7 +384,9 @@ fn rebuild_cached_profiles(
         .map(|d| resolve_profile_for_device(profiles_dir, d, override_profile).profile)
         .collect();
     for (dev_idx, prof) in state.cached_profiles.iter().enumerate() {
-        mgr.set_calibration(dev_idx, prof.calibration);
+        if prof.calibration != DeviceCalibration::default() {
+            mgr.set_calibration(dev_idx, prof.calibration);
+        }
     }
     state.last_override = override_profile.cloned();
 }

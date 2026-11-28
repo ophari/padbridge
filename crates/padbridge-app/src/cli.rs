@@ -81,7 +81,7 @@ Usage:
   padbridge --version              Show version
 
 Environment variables:
-  PADBRIDGE_START_TAB              Initial GUI tab: devices | calibrate | mapping | games | diagnostics",
+  PADBRIDGE_START_TAB              Initial GUI tab: devices | games",
         env!("CARGO_PKG_VERSION")
     );
 }

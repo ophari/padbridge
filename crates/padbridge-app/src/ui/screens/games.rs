@@ -12,10 +12,8 @@ pub struct GameRowView {
     pub name: String,
     pub folder_path: String,
     pub exe_path: String,
-    pub arch: String,
     pub has_anticheat: Option<bool>,
     pub bridged: bool,
-    pub dll_name: String,
 }
 
 pub fn build_unified_games(state: &AppState) -> Vec<GameRowView> {
@@ -29,18 +27,14 @@ pub fn build_unified_games(state: &AppState) -> Vec<GameRowView> {
         let installed = state
             .installed_games
             .iter()
-            .find(|e| e.folder_path.eq_ignore_ascii_case(&folder));
+            .any(|e| e.folder_path.eq_ignore_ascii_case(&folder));
         rows.push(GameRowView {
             key,
             name: g.name.clone(),
             folder_path: folder,
             exe_path: g.exe_path.to_string_lossy().to_string(),
-            arch: g.arch.as_str().to_string(),
             has_anticheat: Some(g.has_anticheat),
-            bridged: installed.is_some(),
-            dll_name: installed
-                .map(|e| e.dll_name.clone())
-                .unwrap_or_else(|| "xinput1_4.dll · xinput1_3.dll · xinput9_1_0.dll".to_string()),
+            bridged: installed,
         });
     }
 
@@ -58,10 +52,8 @@ pub fn build_unified_games(state: &AppState) -> Vec<GameRowView> {
                 .exe_path
                 .clone()
                 .unwrap_or_else(|| entry.folder_path.clone()),
-            arch: entry.arch.clone(),
             has_anticheat: entry.has_anticheat,
             bridged: true,
-            dll_name: entry.dll_name.clone(),
         });
     }
     rows
@@ -78,41 +70,32 @@ pub fn draw(ctx: &mut UiCtx<'_, '_>, state: &AppState) {
         x,
         y,
         cw - 320,
-        "Automatic Game Detection",
-        "Auto-detects installed Steam games and deploys local XInput proxy DLLs with zero manual setup.",
+        "Daftar Game",
+        "Game lo otomatis kedetek, tinggal main.",
     );
 
-    // Top-right Auto-Attach toggle card
-    let aa_card = Rect::new(x + cw - 308, y, 308, 54);
+    let aa_card = Rect::new(x + cw - 308, y, 308, 50);
     ctx.surface_card(aa_card);
     ctx.canvas.draw_text(
-        Rect::new(aa_card.x + 14, aa_card.y + 8, 224, 20),
+        Rect::new(aa_card.x + 16, aa_card.y + 14, 220, 22),
         "Auto-Attach Active Game",
         13,
         true,
         theme::ON_SURFACE,
         TextAlign::Left,
     );
-    ctx.canvas.draw_text(
-        Rect::new(aa_card.x + 14, aa_card.y + 28, 224, 18),
-        "Hooks non-anti-cheat games on launch",
-        11,
-        false,
-        theme::ON_SURFACE_MUTED,
-        TextAlign::Left,
-    );
     ctx.toggle_switch(
         aa_card.x + aa_card.w - 58,
-        aa_card.y + 15,
+        aa_card.y + 13,
         state.auto_attach,
         UiAction::ToggleAutoAttach,
     );
 
-    let mut cur_y = y + 66;
+    let mut cur_y = y + 64;
     if state.show_games_alert {
         ctx.alert_bar(
             Rect::new(x, cur_y, cw, 38),
-            "Note: UWP / Game Pass titles are not supported. Avoid enabling PadBridge on online games with anti-cheat.",
+            "Game online ber-anti-cheat jangan diaktifin, bisa kena ban.",
             BadgeStyle::Warning,
             Some(UiAction::DismissGamesAlert),
         );
@@ -120,18 +103,12 @@ pub fn draw(ctx: &mut UiCtx<'_, '_>, state: &AppState) {
     }
 
     let rows = build_unified_games(state);
-    let all_safe_enabled = !rows.is_empty()
-        && rows
-            .iter()
-            .filter(|r| r.has_anticheat == Some(false))
-            .all(|r| r.bridged);
 
-    // Section header + toolbar
-    ctx.section_header(x, cur_y + 4, "Detected Games", Some(rows.len()));
+    ctx.section_header(x, cur_y + 4, "Game Terdeteksi", Some(rows.len()));
     if !state.last_active_exe.is_empty() {
         let active_txt = format!("Active now: {}", state.last_active_exe);
         ctx.canvas.draw_mono_text(
-            Rect::new(x + 210, cur_y + 5, 320, 22),
+            Rect::new(x + 210, cur_y + 5, 340, 22),
             &active_txt,
             11,
             false,
@@ -141,50 +118,29 @@ pub fn draw(ctx: &mut UiCtx<'_, '_>, state: &AppState) {
     }
 
     ctx.button(
-        Rect::new(x + cw - 348, cur_y, 82, 32),
-        "Rescan",
-        ButtonVariant::Secondary,
-        UiAction::RescanGames,
-    );
-    ctx.button(
-        Rect::new(x + cw - 258, cur_y, 140, 32),
+        Rect::new(x + cw - 150, cur_y, 150, 32),
         "+ Add Custom .exe",
         ButtonVariant::Secondary,
         UiAction::AddCustomGame,
     );
-    if all_safe_enabled {
-        ctx.button(
-            Rect::new(x + cw - 110, cur_y, 110, 32),
-            "Disable All",
-            ButtonVariant::Secondary,
-            UiAction::DisableAllGames,
-        );
-    } else {
-        ctx.button(
-            Rect::new(x + cw - 110, cur_y, 110, 32),
-            "Enable All",
-            ButtonVariant::Primary,
-            UiAction::EnableAllGames,
-        );
-    }
 
     cur_y += 44;
     let max_bottom = h - theme::FOOTER_H - 16;
 
     if rows.is_empty() {
-        let empty = Rect::new(x, cur_y, cw, 116);
+        let empty = Rect::new(x, cur_y, cw, 112);
         ctx.surface_card(empty);
         ctx.canvas.draw_text(
-            Rect::new(empty.x + 24, empty.y + 30, empty.w - 48, 24),
-            "No installed Steam games discovered yet",
+            Rect::new(empty.x + 24, empty.y + 28, empty.w - 48, 24),
+            "Belum ada game di daftar",
             15,
             true,
             theme::ON_SURFACE,
             TextAlign::Center,
         );
         ctx.canvas.draw_text(
-            Rect::new(empty.x + 24, empty.y + 60, empty.w - 48, 22),
-            "Click Rescan, launch any game with Auto-Attach enabled, or click + Add Custom .exe.",
+            Rect::new(empty.x + 24, empty.y + 58, empty.w - 48, 22),
+            "Buka game lo, nanti otomatis nyambung.",
             12,
             false,
             theme::ON_SURFACE_VARIANT,
@@ -193,18 +149,17 @@ pub fn draw(ctx: &mut UiCtx<'_, '_>, state: &AppState) {
         return;
     }
 
+    let card_h = 68;
     for row in &rows {
-        let expanded = state.expanded_games.contains(&row.key);
-        let card_h = if expanded { 108 } else { 74 };
         if cur_y + card_h > max_bottom {
             break;
         }
-        draw_game_card(ctx, row, expanded, Rect::new(x, cur_y, cw, card_h));
+        draw_game_card(ctx, row, Rect::new(x, cur_y, cw, card_h));
         cur_y += card_h + 10;
     }
 }
 
-fn draw_game_card(ctx: &mut UiCtx<'_, '_>, row: &GameRowView, expanded: bool, card: Rect) {
+fn draw_game_card(ctx: &mut UiCtx<'_, '_>, row: &GameRowView, card: Rect) {
     let border = if row.bridged {
         theme::SUCCESS
     } else {
@@ -219,16 +174,16 @@ fn draw_game_card(ctx: &mut UiCtx<'_, '_>, row: &GameRowView, expanded: bool, ca
         Some(false) => ("GM", theme::SURFACE_HIGH, theme::ON_SURFACE_VARIANT),
     };
     ctx.icon_box(
-        Rect::new(card.x + 16, card.y + 16, 42, 42),
+        Rect::new(card.x + 16, card.y + 13, 42, 42),
         icon_glyph,
         icon_bg,
         icon_fg,
     );
 
     let tx = card.x + 72;
-    let name_w = (row.name.len() as i32 * 9).clamp(90, 260);
+    let name_w = (row.name.len() as i32 * 9).clamp(110, 320);
     ctx.canvas.draw_text(
-        Rect::new(tx, card.y + 14, name_w, 22),
+        Rect::new(tx, card.y + 13, name_w, 22),
         &row.name,
         15,
         true,
@@ -236,66 +191,29 @@ fn draw_game_card(ctx: &mut UiCtx<'_, '_>, row: &GameRowView, expanded: bool, ca
         TextAlign::Left,
     );
 
-    let arch_x = tx + name_w + 10;
-    ctx.mono_badge(Rect::new(arch_x, card.y + 15, 44, 20), &row.arch);
-
     let (status_lbl, status_w, status_style) = status_badge_spec(row.has_anticheat, row.bridged);
     ctx.badge_pill(
-        Rect::new(arch_x + 54, card.y + 14, status_w, 22),
+        Rect::new(tx + name_w + 12, card.y + 13, status_w, 22),
         status_lbl,
         status_style,
         true,
     );
 
-    ctx.canvas.draw_mono_text(
-        Rect::new(tx, card.y + 42, card.w - 300, 18),
-        &row.exe_path,
+    ctx.canvas.draw_text(
+        Rect::new(tx, card.y + 39, card.w - 170, 18),
+        &row.folder_path,
         11,
         false,
         theme::ON_SURFACE_MUTED,
         TextAlign::Left,
     );
 
-    // Right actions: Details | Folder | Toggle Switch
-    let details_lbl = if expanded { "Hide" } else { "Details" };
-    ctx.button(
-        Rect::new(card.x + card.w - 216, card.y + 22, 64, 30),
-        details_lbl,
-        ButtonVariant::Secondary,
-        UiAction::ToggleGameDetails(row.key.clone()),
-    );
-    ctx.button(
-        Rect::new(card.x + card.w - 144, card.y + 22, 64, 30),
-        "Folder",
-        ButtonVariant::Secondary,
-        UiAction::OpenGameFolder(row.folder_path.clone()),
-    );
     ctx.toggle_switch(
         card.x + card.w - 64,
-        card.y + 25,
+        card.y + 22,
         row.bridged,
         UiAction::ToggleGameByKey(row.key.clone()),
     );
-
-    if expanded {
-        ctx.divider(card.x + 16, card.y + 72, card.w - 32);
-        let detail = if row.bridged {
-            format!(
-                "Proxy DLLs deployed: xinput1_4.dll · xinput1_3.dll · xinput9_1_0.dll   |   Primary: {}   |   Profile: padbridge.cfg",
-                row.dll_name
-            )
-        } else {
-            "Not bridged yet — flip the toggle switch to deploy local XInput proxy DLLs into this game folder.".to_string()
-        };
-        ctx.canvas.draw_mono_text(
-            Rect::new(card.x + 18, card.y + 78, card.w - 36, 22),
-            &detail,
-            11,
-            false,
-            theme::ON_SURFACE_VARIANT,
-            TextAlign::Left,
-        );
-    }
 }
 
 fn status_badge_spec(
@@ -303,10 +221,10 @@ fn status_badge_spec(
     bridged: bool,
 ) -> (&'static str, i32, BadgeStyle) {
     match has_anticheat {
-        Some(true) => ("Anti-Cheat", 94, BadgeStyle::Warning),
+        Some(true) => ("Anti-Cheat", 96, BadgeStyle::Warning),
         None => ("AC: Tidak diketahui", 142, BadgeStyle::Warning),
-        Some(false) if bridged => ("Bridged", 86, BadgeStyle::Success),
-        Some(false) => ("Disabled", 86, BadgeStyle::Neutral),
+        Some(false) if bridged => ("Aktif", 84, BadgeStyle::Success),
+        Some(false) => ("Nonaktif", 88, BadgeStyle::Neutral),
     }
 }
 
@@ -321,9 +239,9 @@ mod tests {
             folder_path: format!("C:\\Games\\{name}"),
             exe_path: exe.map(str::to_string),
             arch: "x64".to_string(),
-            dll_name: "xinput1_4.dll".to_string(),
+            dll_name: "default".to_string(),
             installed_date: "2026-11-28".to_string(),
-            installed_files: vec!["xinput1_4.dll".to_string()],
+            installed_files: vec!["game.cfg".to_string()],
             has_anticheat: ac,
         }
     }
@@ -362,7 +280,7 @@ mod tests {
         assert_eq!(rows[2].has_anticheat, Some(false));
         assert_eq!(
             status_badge_spec(rows[2].has_anticheat, rows[2].bridged).0,
-            "Bridged"
+            "Aktif"
         );
     }
 }
