@@ -19,16 +19,12 @@ Bikin stik USB biasa langsung kebaca sebagai stik Xbox di game Windows — tanpa
 
 ## Untuk Developer
 
-Native-vanilla DirectInput-to-XInput controller bridge for Windows, built from scratch in Rust (Edition 2024) with **zero external crates**, **zero kernel drivers**, and **no admin privileges required**.
+DirectInput-to-XInput controller bridge for Windows, built from scratch in Rust with zero external crates, zero kernel drivers, and no admin privileges required.
 
-### Key Features
-
-- **Zero external crates (`Cargo.lock` contains only workspace crates):** Only Rust `std` plus hand-written Win32, GDI, DirectInput8 COM, and XInput FFI bindings.
-- **No driver / no registry / no service:** Portable extract-and-run folder (`padbridge.exe` + per-game proxy DLLs). Remove by deleting the folder and removing installed game DLLs.
-- **DirectInput8 enumeration & polling:** Supports 128 buttons, 8 axes, 2 POV hats, background polling (`125 / 250 / 500 / 1000 Hz`, default `250 Hz`), per-axis calibration + automatic center capture on connect, and hotplug detection.
-- **Auto-Attach & Steam game discovery:** Mapper starts automatically on launch, scans installed Steam games via `libraryfolders.vdf`, and watches newly launched non-anti-cheat game processes (`CreateToolhelp32Snapshot`) to attach `xinput1_4.dll`, `xinput1_3.dll`, and `xinput9_1_0.dll` automatically.
-- **4-slot XInput proxy DLL (`x64` & `x86`):** Supports `xinput1_4.dll` (including ordinal `@108` `XInputGetCapabilitiesEx`), `xinput1_3.dll`, and `xinput9_1_0.dll`, shared-memory mapper transport + 4-slot standalone DirectInput fallback, force-feedback rumble (`XInputSetState`), and automatic system DLL forwarding.
-- **PE architecture check & per-game manager:** Reads the game `.exe` PE header (`x64` vs `x86`), blocks architecture mismatches, tracks installed folders in `games.list`, and cleanly uninstalls only PadBridge-placed files.
+- **No drivers, no registry, no background service** — extract the zip and run. Delete the folder to remove it.
+- **Per-game proxy DLLs** for `xinput1_4`, `xinput1_3`, and `xinput9_1_0`, in x64 and x86. The game `.exe` is read to pick the matching architecture.
+- **Auto-attach** — detects installed Steam games and attaches the matching proxy DLL on launch. Force-feedback rumble supported.
+- **Calibration + click-to-map** — automatic center capture on connect, guided calibration wizard, and profiles that save automatically.
 
 ### Privacy & Zero Telemetry
 
@@ -78,7 +74,8 @@ cargo test --workspace -- --test-threads=1
 pwsh -File scripts/cek-vanilla.ps1          # Or powershell.exe -ExecutionPolicy Bypass -File scripts/cek-vanilla.ps1
 ```
 
-### Test Results
+<details>
+<summary>Test Results</summary>
 
 #### Automated Checks (Verified on `rustc 1.100.1`)
 
@@ -110,6 +107,8 @@ pwsh -File scripts/cek-vanilla.ps1          # Or powershell.exe -ExecutionPolicy
 | **T-5** | USB unplug/replug during active play | **Partial (automated)** | Hotplug state transitions & slot recovery verified in code; live gameplay unplug pending |
 | **T-6** | Real 32-bit (`x86`) and 64-bit (`x64`) games | **Partial (automated)** | x64 DLL tested via `LoadLibraryW`, x86 release DLL built & PE-checked; real game runs pending |
 | **T-7** | UWP / Game Pass folder rejection | **PASS (automated)** | `WindowsApps` / `AppxManifest.xml` detection & block verified in unit tests |
+
+</details>
 
 ---
 
