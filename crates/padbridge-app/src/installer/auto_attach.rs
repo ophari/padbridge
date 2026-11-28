@@ -1,7 +1,19 @@
+use std::collections::VecDeque;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use padbridge_core::pe::{detect_exe_arch, is_uwp_game_folder};
+
+const MAX_ANTICHEAT_SCAN_DEPTH: usize = 6;
+
+const ANTICHEAT_MARKERS: &[&str] = &[
+    "easyanticheat",
+    "battleye",
+    "eaanticheat",
+    "vanguard",
+    "xigncode",
+    "gameguard",
+];
 
 const IGNORED_EXES: &[&str] = &[
     "explorer.exe",
@@ -33,17 +45,24 @@ const IGNORED_EXES: &[&str] = &[
 ];
 
 pub fn has_anticheat_markers(folder: &Path) -> bool {
-    let Ok(entries) = fs::read_dir(folder) else {
-        return false;
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-        if name.contains("easyanticheat")
-            || name.contains("battleye")
-            || name.contains("eaanticheat")
-            || name.contains("vanguard")
-        {
-            return true;
+    let mut queue: VecDeque<(PathBuf, usize)> = VecDeque::new();
+    queue.push_back((folder.to_path_buf(), 0));
+
+    while let Some((dir, depth)) = queue.pop_front() {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            if ANTICHEAT_MARKERS.iter().any(|m| name.contains(m)) {
+                return true;
+            }
+            if depth < MAX_ANTICHEAT_SCAN_DEPTH
+                && let Ok(ft) = entry.file_type()
+                && ft.is_dir()
+            {
+                queue.push_back((entry.path(), depth + 1));
+            }
         }
     }
     false

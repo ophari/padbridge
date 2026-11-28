@@ -5,8 +5,8 @@ use padbridge_core::mapping::MappingProfile;
 use padbridge_core::pe::PeArch;
 
 use crate::installer::{
-    DEFAULT_PROXY_DLL_NAME, ProxyInstallRequest, install_to_game_folder, install_with_proxy_source,
-    uninstall_from_game_folder,
+    DEFAULT_PROXY_DLL_NAME, ProxyInstallRequest, has_anticheat_markers, install_to_game_folder,
+    install_with_proxy_source, uninstall_from_game_folder,
 };
 
 fn synthetic_pe(machine: u16) -> Vec<u8> {
@@ -112,5 +112,35 @@ fn rejects_uwp_arch_mismatch_and_readonly_target() {
     #[allow(clippy::permissions_set_readonly_false)]
     perms2.set_readonly(false);
     let _ = fs::set_permissions(&locked_dll, perms2);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn detects_anticheat_markers_recursively_including_xigncode_and_gameguard() {
+    let root = std::env::temp_dir().join(format!("padbridge_ac_rec_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+
+    let eac_game = root.join("EacSubfolderGame");
+    fs::create_dir_all(eac_game.join("EasyAntiCheat")).unwrap();
+    fs::write(
+        eac_game.join("EasyAntiCheat").join("EasyAntiCheat_EOS.exe"),
+        b"eac",
+    )
+    .unwrap();
+    assert!(has_anticheat_markers(&eac_game));
+
+    let xign_game = root.join("XignGame");
+    fs::create_dir_all(xign_game.join("Bin").join("XignCode")).unwrap();
+    assert!(has_anticheat_markers(&xign_game));
+
+    let gg_game = root.join("GameGuardGame");
+    fs::create_dir_all(gg_game.join("Data").join("GameGuard")).unwrap();
+    assert!(has_anticheat_markers(&gg_game));
+
+    let clean_game = root.join("CleanIndie");
+    fs::create_dir_all(clean_game.join("Data").join("Assets")).unwrap();
+    fs::write(clean_game.join("Data").join("Assets").join("level.pak"), b"ok").unwrap();
+    assert!(!has_anticheat_markers(&clean_game));
+
     let _ = fs::remove_dir_all(&root);
 }
