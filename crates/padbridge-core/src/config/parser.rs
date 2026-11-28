@@ -6,6 +6,7 @@ use crate::config::sections::{
     parse_axis_key, parse_button_key, parse_calibration_key, parse_device_key, parse_pov_key,
     parse_profile_key, parse_root_key, parse_stick_key,
 };
+use crate::ini::{IniEvent, parse_ini};
 use crate::mapping::{MappingProfile, PhysicalSource, StickConfig};
 use crate::state::{RawAxisId, XboxButton};
 
@@ -83,56 +84,28 @@ impl Default for ProfileBuilder {
 }
 
 pub fn parse_profile_str(file_name: &str, text: &str) -> Result<MappingProfile, ConfigError> {
-    let clean = text.strip_prefix('\u{FEFF}').unwrap_or(text);
     let mut section = Section::Root;
     let mut builder = ProfileBuilder::default();
 
-    for (idx, raw_line) in clean.lines().enumerate() {
-        let line_no = idx + 1;
-        let line = raw_line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
+    for event in parse_ini(file_name, text) {
+        match event? {
+            IniEvent::Section { line, name } => {
+                if builder.schema_seen.is_none() {
+                    return Err(ConfigError::new(
+                        file_name,
+                        line,
+                        "Missing mandatory 'schema = 1' before first section",
+                    ));
+                }
+                section = parse_section(file_name, line, name)?;
+            }
+            IniEvent::KeyValue { line, key, value } => {
+                apply_section_entry(file_name, line, section, key, value, &mut builder)?;
+            }
         }
-        parse_line(file_name, line_no, line, &mut section, &mut builder)?;
     }
 
     builder.finish(file_name)
-}
-
-fn parse_line(
-    file_name: &str,
-    line_no: usize,
-    line: &str,
-    section: &mut Section,
-    builder: &mut ProfileBuilder,
-) -> Result<(), ConfigError> {
-    if line.starts_with('[') && line.ends_with(']') {
-        if builder.schema_seen.is_none() {
-            return Err(ConfigError::new(
-                file_name,
-                line_no,
-                "Missing mandatory 'schema = 1' before first section",
-            ));
-        }
-        let sec_name = &line[1..line.len() - 1];
-        *section = parse_section(file_name, line_no, sec_name)?;
-        return Ok(());
-    }
-
-    let Some((raw_k, raw_v)) = line.split_once('=') else {
-        return Err(ConfigError::new(
-            file_name,
-            line_no,
-            "Expected 'key = value' or '[section]'",
-        ));
-    };
-    let key = raw_k.trim();
-    let val = raw_v.trim();
-    if key.is_empty() {
-        return Err(ConfigError::new(file_name, line_no, "Empty key name"));
-    }
-
-    apply_section_entry(file_name, line_no, *section, key, val, builder)
 }
 
 fn apply_section_entry(

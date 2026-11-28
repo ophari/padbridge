@@ -3,6 +3,7 @@ use crate::config::values::{
     parse_axis_source, parse_bool, parse_button_source, parse_f32_range, parse_hex_u16,
 };
 use crate::config::{CURRENT_SCHEMA_VERSION, ConfigError};
+use crate::ini::parse_schema_version;
 use crate::mapping::StickConfig;
 use crate::state::{RawAxisId, XboxButton};
 
@@ -20,18 +21,7 @@ pub(super) fn parse_root_key(
             format!("Unexpected root key '{key}'; expected 'schema'"),
         ));
     }
-    let ver = val
-        .parse::<u32>()
-        .map_err(|_| ConfigError::new(file, line, format!("Invalid schema version '{val}'")))?;
-    if ver == 0 || ver > CURRENT_SCHEMA_VERSION {
-        return Err(ConfigError::new(
-            file,
-            line,
-            format!(
-                "Unsupported schema version {ver}; supported version is {CURRENT_SCHEMA_VERSION}"
-            ),
-        ));
-    }
+    let ver = parse_schema_version(file, line, val, CURRENT_SCHEMA_VERSION)?;
     b.schema_seen = Some(ver);
     Ok(())
 }

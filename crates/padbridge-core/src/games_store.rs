@@ -3,132 +3,52 @@ use std::path::Path;
 
 use crate::config::{CURRENT_SCHEMA_VERSION, ConfigError};
 use crate::game::GameEntry;
+use crate::ini::{IniEvent, parse_ini, parse_schema_version};
 
 pub fn parse_games_list_str(file_name: &str, text: &str) -> Result<Vec<GameEntry>, ConfigError> {
-    let clean = text.strip_prefix('\u{FEFF}').unwrap_or(text);
-    if clean.trim().is_empty() {
-        return Ok(Vec::new());
-    }
-
     let mut schema_seen = false;
     let mut current: Option<PartialGame> = None;
     let mut games = Vec::new();
 
-    for (idx, raw_line) in clean.lines().enumerate() {
-        let line_no = idx + 1;
-        let line = raw_line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-
-        if line.starts_with('[') && line.ends_with(']') {
-            if !schema_seen {
-                return Err(ConfigError::new(
-                    file_name,
-                    line_no,
-                    "Missing mandatory 'schema = 1' before first section",
-                ));
-            }
-            if let Some(prev) = current.take() {
-                games.push(prev.finish(file_name)?);
-            }
-            let sec = &line[1..line.len() - 1];
-            if !sec.starts_with("game.") {
-                return Err(ConfigError::new(
-                    file_name,
-                    line_no,
-                    format!("Unknown section '[{sec}]'"),
-                ));
-            }
-            current = Some(PartialGame {
-                line: line_no,
-                ..Default::default()
-            });
-            continue;
-        }
-
-        let Some((k_raw, v_raw)) = line.split_once('=') else {
-            return Err(ConfigError::new(
-                file_name,
-                line_no,
-                "Expected 'key = value' or '[game.<n>]'",
-            ));
-        };
-        let key = k_raw.trim();
-        let val = v_raw.trim();
-
-        let Some(active) = current.as_mut() else {
-            if key != "schema" {
-                return Err(ConfigError::new(
-                    file_name,
-                    line_no,
-                    format!("Expected 'schema = 1', got '{key}'"),
-                ));
-            }
-            let ver = val.parse::<u32>().map_err(|_| {
-                ConfigError::new(file_name, line_no, format!("Invalid schema '{val}'"))
-            })?;
-            if ver == 0 || ver > CURRENT_SCHEMA_VERSION {
-                return Err(ConfigError::new(
-                    file_name,
-                    line_no,
-                    format!("Unsupported schema {ver}"),
-                ));
-            }
-            schema_seen = true;
-            continue;
-        };
-
-        match key {
-            "name" => active.name = Some(val.to_string()),
-            "folder" => active.folder = Some(val.to_string()),
-            "exe" => {
-                if !val.is_empty() {
-                    active.exe = Some(val.to_string());
-                }
-            }
-            "arch" => {
-                if val != "x64" && val != "x86" {
+    for event in parse_ini(file_name, text) {
+        match event? {
+            IniEvent::Section { line, name } => {
+                if !schema_seen {
                     return Err(ConfigError::new(
                         file_name,
-                        line_no,
-                        format!("arch must be 'x64' or 'x86' (got '{val}')"),
+                        line,
+                        "Missing mandatory 'schema = 1' before first section",
                     ));
                 }
-                active.arch = Some(val.to_string());
+                if let Some(prev) = current.take() {
+                    games.push(prev.finish(file_name)?);
+                }
+                if !name.starts_with("game.") {
+                    return Err(ConfigError::new(
+                        file_name,
+                        line,
+                        format!("Unknown section '[{name}]'"),
+                    ));
+                }
+                current = Some(PartialGame {
+                    line,
+                    ..Default::default()
+                });
             }
-            "dll" => active.dll = Some(val.to_string()),
-            "installed_at" => active.installed_at = Some(val.to_string()),
-            "installed_files" => {
-                active.installed_files = val
-                    .split(',')
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string)
-                    .collect();
-            }
-            "has_anticheat" => {
-                active.has_anticheat = match val {
-                    "true" => Some(true),
-                    "false" => Some(false),
-                    "unknown" => None,
-                    _ => {
+            IniEvent::KeyValue { line, key, value } => {
+                let Some(active) = current.as_mut() else {
+                    if key != "schema" {
                         return Err(ConfigError::new(
                             file_name,
-                            line_no,
-                            format!(
-                                "has_anticheat must be 'true', 'false', or 'unknown' (got '{val}')"
-                            ),
+                            line,
+                            format!("Expected 'schema = 1', got '{key}'"),
                         ));
                     }
+                    parse_schema_version(file_name, line, value, CURRENT_SCHEMA_VERSION)?;
+                    schema_seen = true;
+                    continue;
                 };
-            }
-            _ => {
-                return Err(ConfigError::new(
-                    file_name,
-                    line_no,
-                    format!("Unknown key '{key}' in games.list"),
-                ));
+                apply_game_field(file_name, line, key, value, active)?;
             }
         }
     }
@@ -138,6 +58,68 @@ pub fn parse_games_list_str(file_name: &str, text: &str) -> Result<Vec<GameEntry
     }
 
     Ok(games)
+}
+
+fn apply_game_field(
+    file_name: &str,
+    line_no: usize,
+    key: &str,
+    val: &str,
+    active: &mut PartialGame,
+) -> Result<(), ConfigError> {
+    match key {
+        "name" => active.name = Some(val.to_string()),
+        "folder" => active.folder = Some(val.to_string()),
+        "exe" => {
+            if !val.is_empty() {
+                active.exe = Some(val.to_string());
+            }
+        }
+        "arch" => {
+            if val != "x64" && val != "x86" {
+                return Err(ConfigError::new(
+                    file_name,
+                    line_no,
+                    format!("arch must be 'x64' or 'x86' (got '{val}')"),
+                ));
+            }
+            active.arch = Some(val.to_string());
+        }
+        "dll" => active.dll = Some(val.to_string()),
+        "installed_at" => active.installed_at = Some(val.to_string()),
+        "installed_files" => {
+            active.installed_files = val
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect();
+        }
+        "has_anticheat" => {
+            active.has_anticheat = match val {
+                "true" => Some(true),
+                "false" => Some(false),
+                "unknown" => None,
+                _ => {
+                    return Err(ConfigError::new(
+                        file_name,
+                        line_no,
+                        format!(
+                            "has_anticheat must be 'true', 'false', or 'unknown' (got '{val}')"
+                        ),
+                    ));
+                }
+            };
+        }
+        _ => {
+            return Err(ConfigError::new(
+                file_name,
+                line_no,
+                format!("Unknown key '{key}' in games.list"),
+            ));
+        }
+    }
+    Ok(())
 }
 
 pub fn serialize_games_list(games: &[GameEntry]) -> String {
