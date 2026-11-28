@@ -20,7 +20,7 @@ pub fn start_single_capture(state: &mut AppState, target: MappingTarget) {
         baseline: state.raw_state.clone(),
         waiting_for_release: has_active_input(&state.raw_state, &RawInputState::default()),
     });
-    state.status_message = format!("Action needed: {}...", target.prompt_hint());
+    state.status_message = format!("Tekan atau gerakkan: {}...", target.prompt_hint());
 }
 
 pub fn start_wizard(state: &mut AppState) {
@@ -35,7 +35,7 @@ pub fn start_wizard(state: &mut AppState) {
         },
     });
     state.status_message = format!(
-        "Guided Calibrate (1/{}): {}",
+        "Panduan (1/{}): {}",
         MappingTarget::WIZARD_ORDER.len(),
         first.prompt_hint()
     );
@@ -47,7 +47,7 @@ pub fn skip_wizard_step(state: &mut AppState) -> bool {
     };
     wiz.step += 1;
     if wiz.step >= MappingTarget::WIZARD_ORDER.len() {
-        state.status_message = "Guided Calibration complete!".to_string();
+        state.status_message = "Panduan selesai dan tersimpan!".to_string();
         return true;
     }
     let next = MappingTarget::WIZARD_ORDER[wiz.step];
@@ -57,7 +57,7 @@ pub fn skip_wizard_step(state: &mut AppState) -> bool {
         waiting_for_release: true,
     };
     state.status_message = format!(
-        "Skipped -> Step {}/{}: {}",
+        "Dilewati -> Langkah {}/{}: {}",
         wiz.step + 1,
         MappingTarget::WIZARD_ORDER.len(),
         next.prompt_hint()
@@ -69,13 +69,13 @@ pub fn skip_wizard_step(state: &mut AppState) -> bool {
 pub fn finish_wizard(state: &mut AppState) {
     state.wizard = None;
     state.capture = None;
-    state.status_message = "Guided Calibration finished and saved.".to_string();
+    state.status_message = "Panduan selesai dan tersimpan otomatis.".to_string();
 }
 
 pub fn cancel_capture(state: &mut AppState) {
     state.capture = None;
     state.wizard = None;
-    state.status_message = "Capture cancelled.".to_string();
+    state.status_message = "Pengaturan dibatalkan.".to_string();
 }
 
 pub fn poll_capture(state: &mut AppState, raw: &RawInputState) -> CaptureOutcome {
@@ -92,10 +92,10 @@ pub fn poll_capture(state: &mut AppState, raw: &RawInputState) -> CaptureOutcome
             let target = wiz.capture.target;
             apply_binding(&mut state.profile, target, src);
             state.profile_dirty = true;
-            let bound_desc = format!("Mapped {} -> {}", target.label(), src.describe());
+            let bound_desc = format!("Diatur {} -> {}", target.label(), src.describe());
             wiz.step += 1;
             if wiz.step >= MappingTarget::WIZARD_ORDER.len() {
-                state.status_message = format!("{bound_desc} · Guided Calibration complete!");
+                state.status_message = format!("{bound_desc} · Panduan selesai!");
                 return CaptureOutcome::WizardFinished;
             }
             let next = MappingTarget::WIZARD_ORDER[wiz.step];
@@ -107,7 +107,7 @@ pub fn poll_capture(state: &mut AppState, raw: &RawInputState) -> CaptureOutcome
             };
             state.wizard = Some(wiz);
             state.status_message = format!(
-                "{bound_desc} · Next ({next_step_num}/{}): {}",
+                "{bound_desc} · Lanjut ({next_step_num}/{}): {}",
                 MappingTarget::WIZARD_ORDER.len(),
                 next.prompt_hint()
             );
@@ -129,7 +129,7 @@ pub fn poll_capture(state: &mut AppState, raw: &RawInputState) -> CaptureOutcome
         if let Some(src) = detect_physical_source(raw, &cap.baseline, cap.target) {
             apply_binding(&mut state.profile, cap.target, src);
             state.profile_dirty = true;
-            let msg = format!("Mapped {} -> {}", cap.target.label(), src.describe());
+            let msg = format!("Diatur {} -> {}", cap.target.label(), src.describe());
             state.status_message = msg.clone();
             return CaptureOutcome::Updated(msg);
         }

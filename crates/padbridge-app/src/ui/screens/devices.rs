@@ -2,11 +2,13 @@ use padbridge_core::state::{DeviceInfo, DeviceStatus};
 use padbridge_ffi::{Rect, TextAlign};
 
 use crate::ui::components::{BadgeStyle, ButtonVariant, UiCtx};
+use crate::ui::gamepad;
 use crate::ui::state::{AppState, UiAction};
 use crate::ui::theme;
 
 pub fn draw(ctx: &mut UiCtx<'_, '_>, state: &AppState) {
     let w = ctx.canvas.width();
+    let h = ctx.canvas.height();
     let x = theme::PAD_X;
     let cw = w - theme::PAD_X * 2;
     let y = theme::CONTENT_TOP;
@@ -41,11 +43,19 @@ pub fn draw(ctx: &mut UiCtx<'_, '_>, state: &AppState) {
         UiAction::StartWizard,
     );
 
-    draw_status_banner(ctx, state, connected_count, x, y + 66, cw);
+    draw_status_banner(ctx, state, connected_count, x, y + 58, cw);
 
-    let list_hdr_y = y + 150;
+    let list_hdr_y = y + 122;
     ctx.section_header(x, list_hdr_y, "Daftar Stik", Some(state.devices.len()));
-    draw_device_list(ctx, state, x, list_hdr_y + 36, cw);
+    let after_list_y = draw_device_list(ctx, state, x, list_hdr_y + 30, cw);
+
+    // Live interactive gamepad preview right on the main screen so users can test buttons immediately
+    if !state.devices.is_empty() {
+        let avail_h = h - theme::FOOTER_H - 14 - after_list_y;
+        if avail_h >= 240 {
+            gamepad::draw_interactive_gamepad(ctx, state, Rect::new(x, after_list_y, cw, avail_h));
+        }
+    }
 }
 
 fn draw_status_banner(
@@ -56,7 +66,7 @@ fn draw_status_banner(
     y: i32,
     cw: i32,
 ) {
-    let banner = Rect::new(x, y, cw, 64);
+    let banner = Rect::new(x, y, cw, 52);
     ctx.surface_card(banner);
 
     let (headline, badge_label, badge_style) = if !state.dinput_available {
@@ -76,22 +86,22 @@ fn draw_status_banner(
     };
 
     ctx.canvas.draw_text(
-        Rect::new(banner.x + 20, banner.y + 18, banner.w - 160, 28),
+        Rect::new(banner.x + 20, banner.y + 12, banner.w - 160, 28),
         headline,
-        16,
+        15,
         true,
         theme::ON_SURFACE,
         TextAlign::Left,
     );
     ctx.badge_pill(
-        Rect::new(banner.x + banner.w - 122, banner.y + 20, 102, 24),
+        Rect::new(banner.x + banner.w - 122, banner.y + 14, 102, 24),
         badge_label,
         badge_style,
         true,
     );
 }
 
-fn draw_device_list(ctx: &mut UiCtx<'_, '_>, state: &AppState, x: i32, y: i32, cw: i32) {
+fn draw_device_list(ctx: &mut UiCtx<'_, '_>, state: &AppState, x: i32, y: i32, cw: i32) -> i32 {
     if state.devices.is_empty() {
         let empty = Rect::new(x, y, cw, 118);
         ctx.surface_card(empty);
@@ -111,15 +121,29 @@ fn draw_device_list(ctx: &mut UiCtx<'_, '_>, state: &AppState, x: i32, y: i32, c
             theme::ON_SURFACE_VARIANT,
             TextAlign::Center,
         );
-        return;
+        return y + 130;
     }
 
-    let row_h = 76;
+    let count = state.devices.len().min(4);
+    let cols = if count == 1 { 1 } else { 2 };
     let gap = 12;
+    let card_w = (cw - gap * (cols - 1)) / cols;
+    let card_h = 62;
+
     for (idx, dev) in state.devices.iter().take(4).enumerate() {
-        let card = Rect::new(x, y + idx as i32 * (row_h + gap), cw, row_h);
+        let col = (idx as i32) % cols;
+        let row = (idx as i32) / cols;
+        let card = Rect::new(
+            x + col * (card_w + gap),
+            y + row * (card_h + gap),
+            card_w,
+            card_h,
+        );
         draw_device_card(ctx, state, idx, dev, card);
     }
+
+    let rows = (count as i32 + cols - 1) / cols;
+    y + rows * card_h + rows * gap
 }
 
 fn draw_device_card(
@@ -141,7 +165,7 @@ fn draw_device_card(
     ctx.card(card, theme::SURFACE_CONTAINER, border, theme::RADIUS_CARD);
     ctx.register_hit(card, UiAction::SelectDevice(idx));
 
-    let icon_rect = Rect::new(card.x + 18, card.y + 16, 44, 44);
+    let icon_rect = Rect::new(card.x + 14, card.y + 11, 40, 40);
     let (icon_bg, icon_fg) = if selected {
         (theme::PRIMARY_CONTAINER, theme::PRIMARY)
     } else {
@@ -149,25 +173,36 @@ fn draw_device_card(
     };
     ctx.icon_box(icon_rect, &format!("P{}", idx + 1), icon_bg, icon_fg);
 
-    let text_x = card.x + 76;
+    let text_x = card.x + 66;
+    let right_reserved = if connected { 206 } else { 116 };
     ctx.canvas.draw_text(
-        Rect::new(text_x, card.y + 16, card.w - 300, 24),
+        Rect::new(
+            text_x,
+            card.y + 11,
+            (card.w - 66 - right_reserved).max(80),
+            22,
+        ),
         &dev.name,
-        15,
+        14,
         true,
         theme::ON_SURFACE,
         TextAlign::Left,
     );
 
     let sub_text = if connected {
-        format!("Player {} · Siap dipakai di game", idx + 1)
+        format!("Player {} · Pencet tombol untuk tes di bawah", idx + 1)
     } else {
         "Terlepas — colok kembali untuk menyambung".to_string()
     };
     ctx.canvas.draw_text(
-        Rect::new(text_x, card.y + 42, card.w - 300, 20),
+        Rect::new(
+            text_x,
+            card.y + 34,
+            (card.w - 66 - right_reserved).max(80),
+            18,
+        ),
         &sub_text,
-        12,
+        11,
         false,
         theme::ON_SURFACE_VARIANT,
         TextAlign::Left,
@@ -178,8 +213,13 @@ fn draw_device_card(
     } else {
         ("Terlepas", BadgeStyle::Neutral)
     };
+    let status_x = if connected {
+        card.x + card.w - 196
+    } else {
+        card.x + card.w - 110
+    };
     ctx.badge_pill(
-        Rect::new(card.x + card.w - 216, card.y + 26, 104, 24),
+        Rect::new(status_x, card.y + 19, 98, 24),
         status_label,
         status_style,
         true,
@@ -187,7 +227,7 @@ fn draw_device_card(
 
     if connected {
         ctx.badge_pill(
-            Rect::new(card.x + card.w - 102, card.y + 26, 84, 24),
+            Rect::new(card.x + card.w - 90, card.y + 19, 78, 24),
             "Xbox 360",
             BadgeStyle::Neutral,
             false,

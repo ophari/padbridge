@@ -134,7 +134,7 @@ pub fn enable_all_games(state: &mut AppState, rt: &RuntimeHandle) {
 
     state.installed_games = load_games_list(&rt.games_list_path).unwrap_or_default();
     state.status_message = format!(
-        "Enable All complete: {enabled} newly bridged ({skipped_ac} anti-cheat skipped, {failed} failed)."
+        "Selesai: {enabled} game diaktifkan ({skipped_ac} anti-cheat dilewati, {failed} gagal)."
     );
 }
 
@@ -147,14 +147,14 @@ pub fn disable_all_games(state: &mut AppState, rt: &RuntimeHandle) {
         }
     }
     state.installed_games = load_games_list(&rt.games_list_path).unwrap_or_default();
-    state.status_message = format!("Disabled PadBridge on {removed} game(s).");
+    state.status_message = format!("{removed} game dinonaktifkan.");
 }
 
 pub fn open_game_folder(state: &mut AppState, folder: &str) {
     if open_folder_in_explorer(Path::new(folder)) {
-        state.status_message = format!("Opened folder: {folder}");
+        state.status_message = format!("Folder dibuka: {folder}");
     } else {
-        state.status_message = format!("Could not open folder: {folder}");
+        state.status_message = format!("Tidak bisa membuka folder: {folder}");
     }
 }
 
