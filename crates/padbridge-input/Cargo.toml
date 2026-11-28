@@ -1,0 +1,9 @@
+[package]
+name = "padbridge-input"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+padbridge-core = { path = "../padbridge-core" }
+padbridge-ffi = { path = "../padbridge-ffi" }

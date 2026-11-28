@@ -1,0 +1,12 @@
+[package]
+name = "padbridge-proxy"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+padbridge-core = { path = "../padbridge-core" }
+padbridge-xinput = { path = "../padbridge-xinput" }

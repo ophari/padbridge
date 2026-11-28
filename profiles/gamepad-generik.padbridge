@@ -1,0 +1,45 @@
+# profiles/gamepad-generik.padbridge
+schema = 1
+
+[device]
+name = USB Gamepad
+vid = 0x0079
+pid = 0x0006
+guid = {00000001-0000-0000-0000-504944564944}
+
+[profile]
+name = Default
+poll_hz = 250
+
+[button]
+a = 0
+b = 1
+x = 2
+y = 3
+left_shoulder = 4
+right_shoulder = 5
+back = 8
+start = 9
+left_thumb = 10
+right_thumb = 11
+
+[axis]
+left_x = x
+left_y = y,invert
+right_x = rx
+right_y = ry
+left_trigger = button:6
+right_trigger = button:7
+
+[pov]
+0 = dpad
+
+[stick.left]
+deadzone = 0.10
+anti_deadzone = 0.0
+curve = 1.5
+
+[stick.right]
+deadzone = 0.10
+anti_deadzone = 0.0
+curve = 1.0

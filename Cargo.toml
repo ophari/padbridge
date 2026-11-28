@@ -1,0 +1,15 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/padbridge-core",
+    "crates/padbridge-ffi",
+    "crates/padbridge-input",
+    "crates/padbridge-xinput",
+    "crates/padbridge-proxy",
+    "crates/padbridge-app",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"

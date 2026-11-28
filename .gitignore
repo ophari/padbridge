@@ -1,0 +1,5 @@
+/target/
+logs/
+/dist/
+/docs/
+/prd-*.md
