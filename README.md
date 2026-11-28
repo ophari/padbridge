@@ -1,23 +1,23 @@
 # PadBridge
 
-Bikin stik USB biasa langsung kebaca sebagai stik Xbox di game Windows — tanpa install driver dan tanpa ribet.
+Make your regular USB gamepad show up as an Xbox controller in Windows games — no drivers, no hassle.
 
-## Cara Pakai
+## How to Use
 
-1. **Download** file zip PadBridge lalu **extract** ke folder mana saja.
-2. **Colok stik USB** lo dan jalankan `padbridge.exe`.
-3. **Buka game** seperti biasa — PadBridge otomatis menyambungkan stik ke game lo.
-4. **Main!** Kalau tombol atau analog terasa kebalik, klik **"Stik ngaco? Perbaiki"** di aplikasi.
+1. **Download** the PadBridge zip and **extract** it anywhere.
+2. **Plug in your USB gamepad** and run `padbridge.exe`.
+3. **Open your game** as usual — PadBridge connects your gamepad automatically.
+4. **Play!** If buttons or sticks feel swapped, click **"Stik ngaco? Perbaiki"** in the app.
 
-### Catatan Penting
+### Important Notes
 
-- **Anti-cheat:** Game online ber-anti-cheat jangan diaktifkan, bisa kena ban.
-- **Per-game, bukan system-wide:** PadBridge aktif di masing-masing game (bukan mengubah seluruh sistem Windows).
-- **UWP / Game Pass tidak didukung:** Game dari Microsoft Store / Xbox Game Pass tidak bisa memakai PadBridge.
+- **Anti-cheat:** Don't enable it on online games with anti-cheat — you could get banned.
+- **Per-game, not system-wide:** PadBridge works inside each game, not across all of Windows.
+- **UWP / Game Pass not supported:** Games from the Microsoft Store / Xbox Game Pass can't use PadBridge.
 
 ---
 
-## Untuk Developer
+## For Developers
 
 DirectInput-to-XInput controller bridge for Windows, built from scratch in Rust with zero external crates, zero kernel drivers, and no admin privileges required.
 
