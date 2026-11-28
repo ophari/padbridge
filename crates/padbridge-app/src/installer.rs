@@ -81,6 +81,18 @@ pub fn find_primary_exe(folder: &Path) -> Result<PathBuf, String> {
         .ok_or_else(|| format!("No .exe file found inside '{}'.", folder.display()))
 }
 
+fn release_dist_dir_name() -> String {
+    format!("padbridge-v{}", env!("CARGO_PKG_VERSION"))
+}
+
+fn dist_proxy_candidate(base: &Path, arch_dir: &str, dll_name: &str) -> PathBuf {
+    base.join("dist")
+        .join(release_dist_dir_name())
+        .join("proxy")
+        .join(arch_dir)
+        .join(dll_name)
+}
+
 pub fn find_proxy_dll(arch: PeArch, dll_name: &str) -> Option<PathBuf> {
     let arch_dir = arch.as_str();
     let mut candidates = Vec::new();
@@ -89,16 +101,9 @@ pub fn find_proxy_dll(arch: PeArch, dll_name: &str) -> Option<PathBuf> {
         && let Some(dir) = exe.parent()
     {
         candidates.push(dir.join("proxy").join(arch_dir).join(dll_name));
-        // Support running directly from target/release when dist/padbridge-v1.0-rc1 is built
+        // Support running directly from target/release when the versioned dist folder is built
         if let Some(repo_root) = dir.parent().and_then(Path::parent) {
-            candidates.push(
-                repo_root
-                    .join("dist")
-                    .join("padbridge-v1.0-rc1")
-                    .join("proxy")
-                    .join(arch_dir)
-                    .join(dll_name),
-            );
+            candidates.push(dist_proxy_candidate(repo_root, arch_dir, dll_name));
         }
         if arch == PeArch::X64 && dll_name.eq_ignore_ascii_case(DEFAULT_PROXY_DLL_NAME) {
             candidates.push(dir.join("padbridge_proxy.dll"));
@@ -107,13 +112,7 @@ pub fn find_proxy_dll(arch: PeArch, dll_name: &str) -> Option<PathBuf> {
 
     if let Ok(cwd) = std::env::current_dir() {
         candidates.push(cwd.join("proxy").join(arch_dir).join(dll_name));
-        candidates.push(
-            cwd.join("dist")
-                .join("padbridge-v1.0-rc1")
-                .join("proxy")
-                .join(arch_dir)
-                .join(dll_name),
-        );
+        candidates.push(dist_proxy_candidate(&cwd, arch_dir, dll_name));
         if dll_name.eq_ignore_ascii_case(DEFAULT_PROXY_DLL_NAME) {
             match arch {
                 PeArch::X64 => {
@@ -743,5 +742,33 @@ mod tests {
         perms2.set_readonly(false);
         let _ = fs::set_permissions(&locked_dll, perms2);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn dist_proxy_candidate_derives_release_dir_from_pkg_version() {
+        let expected_dir = format!("padbridge-v{}", env!("CARGO_PKG_VERSION"));
+        assert_eq!(release_dist_dir_name(), expected_dir);
+
+        let x64_path = dist_proxy_candidate(Path::new("repo"), "x64", "xinput1_4.dll");
+        assert_eq!(
+            x64_path,
+            PathBuf::from("repo")
+                .join("dist")
+                .join(&expected_dir)
+                .join("proxy")
+                .join("x64")
+                .join("xinput1_4.dll")
+        );
+
+        let x86_path = dist_proxy_candidate(Path::new("repo"), "x86", "xinput1_3.dll");
+        assert_eq!(
+            x86_path,
+            PathBuf::from("repo")
+                .join("dist")
+                .join(&expected_dir)
+                .join("proxy")
+                .join("x86")
+                .join("xinput1_3.dll")
+        );
     }
 }
