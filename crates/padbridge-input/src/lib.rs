@@ -144,84 +144,23 @@ impl DirectInputManager {
         let mut seen = vec![false; self.slots.len()];
 
         for dev in enumerated {
-            if let Some((slot_idx, slot)) = self
+            if let Some(slot_idx) = self
                 .slots
-                .iter_mut()
-                .enumerate()
-                .find(|(_, s)| s.instance_guid == dev.instance_guid)
+                .iter()
+                .position(|s| s.instance_guid == dev.instance_guid)
             {
                 seen[slot_idx] = true;
-                slot.info.name = clean_device_name(&dev);
-
-                if slot.info.status == DeviceStatus::Disconnected || slot.device.is_none() {
-                    let (opened, new_cal, caps) = open_and_configure(di, &dev, window);
-                    if let Some((buttons, axes, povs, supports_ff)) = caps {
-                        slot.info.button_count = buttons;
-                        slot.info.axis_count = axes;
-                        slot.info.pov_count = povs;
-                        slot.info.supports_ff = supports_ff;
-                    }
-                    if let Some(cal) = new_cal {
-                        // Preserve user-captured centers when reconnecting the same device.
-                        for (dst, src) in slot.calibration.axes.iter_mut().zip(cal.axes.iter()) {
-                            dst.min = src.min;
-                            dst.max = src.max;
-                        }
-                    }
-                    slot.ff_effect = None;
-                    slot.device = opened;
-                    if slot.info.status == DeviceStatus::Disconnected {
-                        slot.info.status = DeviceStatus::Connected;
-                        summary.reconnected += 1;
-                    }
+                if reconnect_slot(di, &mut self.slots[slot_idx], &dev, window) {
+                    summary.reconnected += 1;
                 }
             } else {
-                let (opened, cal, caps) = open_and_configure(di, &dev, window);
-                let (button_count, axis_count, pov_count, supports_ff) = caps.unwrap_or((
-                    dev.button_count,
-                    dev.axis_count,
-                    dev.pov_count,
-                    dev.supports_ff,
-                ));
-                let info = DeviceInfo {
-                    id: format!("dinput-{}", self.slots.len() + 1),
-                    name: clean_device_name(&dev),
-                    vid: dev.vid,
-                    pid: dev.pid,
-                    guid: dev.instance_guid.to_guid_string(),
-                    button_count,
-                    axis_count,
-                    pov_count,
-                    supports_ff,
-                    status: DeviceStatus::Connected,
-                };
-                self.slots.push(ManagedDevice {
-                    instance_guid: dev.instance_guid,
-                    info,
-                    device: opened,
-                    ff_effect: None,
-                    calibration: cal.unwrap_or_default(),
-                    last_raw_uncalibrated: RawInputState::default(),
-                    last_state: RawInputState::default(),
-                });
+                add_slot(&mut self.slots, di, &dev, window);
                 seen.push(true);
                 summary.added += 1;
             }
         }
 
-        for (slot_idx, was_seen) in seen.into_iter().enumerate() {
-            if !was_seen {
-                let slot = &mut self.slots[slot_idx];
-                if slot.info.status == DeviceStatus::Connected {
-                    slot.info.status = DeviceStatus::Disconnected;
-                    slot.ff_effect = None;
-                    slot.device = None;
-                    slot.last_state = RawInputState::default();
-                    summary.disconnected += 1;
-                }
-            }
-        }
-
+        summary.disconnected = mark_missing_disconnected(&mut self.slots, &seen);
         summary.total_connected = self
             .slots
             .iter()
@@ -340,6 +279,90 @@ impl DirectInputManager {
     }
 }
 
+fn reconnect_slot(
+    di: &DirectInput8,
+    slot: &mut ManagedDevice,
+    dev: &EnumeratedDevice,
+    window: Option<&WindowHandle>,
+) -> bool {
+    slot.info.name = clean_device_name(dev);
+    if slot.info.status != DeviceStatus::Disconnected && slot.device.is_some() {
+        return false;
+    }
+
+    let (opened, new_cal, caps) = open_and_configure(di, dev, window);
+    if let Some((buttons, axes, povs, supports_ff)) = caps {
+        slot.info.button_count = buttons;
+        slot.info.axis_count = axes;
+        slot.info.pov_count = povs;
+        slot.info.supports_ff = supports_ff;
+    }
+    if let Some(cal) = new_cal {
+        // Preserve user-captured centers when reconnecting the same device.
+        for (dst, src) in slot.calibration.axes.iter_mut().zip(cal.axes.iter()) {
+            dst.min = src.min;
+            dst.max = src.max;
+        }
+    }
+    slot.ff_effect = None;
+    slot.device = opened;
+    if slot.info.status == DeviceStatus::Disconnected {
+        slot.info.status = DeviceStatus::Connected;
+        return true;
+    }
+    false
+}
+
+fn add_slot(
+    slots: &mut Vec<ManagedDevice>,
+    di: &DirectInput8,
+    dev: &EnumeratedDevice,
+    window: Option<&WindowHandle>,
+) {
+    let (opened, cal, caps) = open_and_configure(di, dev, window);
+    let (button_count, axis_count, pov_count, supports_ff) = caps.unwrap_or((
+        dev.button_count,
+        dev.axis_count,
+        dev.pov_count,
+        dev.supports_ff,
+    ));
+    let info = DeviceInfo {
+        id: format!("dinput-{}", slots.len() + 1),
+        name: clean_device_name(dev),
+        vid: dev.vid,
+        pid: dev.pid,
+        guid: dev.instance_guid.to_guid_string(),
+        button_count,
+        axis_count,
+        pov_count,
+        supports_ff,
+        status: DeviceStatus::Connected,
+    };
+    slots.push(ManagedDevice {
+        instance_guid: dev.instance_guid,
+        info,
+        device: opened,
+        ff_effect: None,
+        calibration: cal.unwrap_or_default(),
+        last_raw_uncalibrated: RawInputState::default(),
+        last_state: RawInputState::default(),
+    });
+}
+
+fn mark_missing_disconnected(slots: &mut [ManagedDevice], seen: &[bool]) -> usize {
+    let mut disconnected = 0usize;
+    for (slot, &was_seen) in slots.iter_mut().zip(seen.iter()) {
+        if !was_seen && slot.info.status == DeviceStatus::Connected {
+            slot.info.status = DeviceStatus::Disconnected;
+            slot.ff_effect = None;
+            slot.device = None;
+            slot.last_state = RawInputState::default();
+            disconnected += 1;
+        }
+    }
+    disconnected
+}
+
 fn clean_device_name(dev: &EnumeratedDevice) -> String {
     let trimmed = dev.instance_name.trim();
     if !trimmed.is_empty() {
@@ -425,7 +448,12 @@ mod tests {
     #[test]
     fn live_directinput_manager_enumerates_and_polls() {
         let mut mgr = DirectInputManager::new();
-        assert!(mgr.is_dinput8_available());
+        if !mgr.is_dinput8_available() {
+            eprintln!(
+                "Skipping live DirectInput test: dinput8.dll is unavailable in this environment"
+            );
+            return;
+        }
         let summary = mgr
             .refresh_devices(None)
             .expect("refresh_devices should succeed");

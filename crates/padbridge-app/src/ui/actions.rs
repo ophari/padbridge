@@ -1,9 +1,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use padbridge_core::config::{
-    find_matching_profile_with_warnings, profile_filename_for_device, save_profile_file,
-};
+use padbridge_core::config::{profile_filename_for_device, save_profile_file};
 use padbridge_core::games_store::load_games_list;
 use padbridge_core::mapping::{MappingProfile, map_input};
 use padbridge_core::state::{DeviceInfo, DeviceStatus};
@@ -15,7 +13,7 @@ use crate::installer::{
     default_games_list_path, discover_installed_games, sync_profile_to_installed_games,
 };
 use crate::logger;
-use crate::mapper::{MapperService, MapperTelemetry};
+use crate::mapper::{MapperService, MapperTelemetry, resolve_profile_for_device};
 use crate::ui::capture::{self, CaptureOutcome};
 use crate::ui::games_actions;
 use crate::ui::state::{AppState, ScreenTab, UiAction};
@@ -137,6 +135,63 @@ pub fn tick_runtime(state: &mut AppState, rt: &mut RuntimeHandle, window: &Windo
     needs_repaint
 }
 
+fn select_device_action(state: &mut AppState, rt: &mut RuntimeHandle, idx: usize) {
+    if idx < state.devices.len() {
+        state.selected_device = idx;
+        let note = load_profile_for_selected_device(state, rt);
+        state.status_message =
+            note.unwrap_or_else(|| format!("Selected controller {}", state.active_device_name()));
+    }
+}
+
+fn toggle_device_slot_action(state: &mut AppState, idx: usize) {
+    if !state.disabled_slots.remove(&idx) {
+        state.disabled_slots.insert(idx);
+        state.status_message = format!("Paused Slot {}", idx + 1);
+    } else {
+        state.status_message = format!("Enabled Slot {}", idx + 1);
+    }
+}
+
+fn handle_profile_action(state: &mut AppState, rt: &mut RuntimeHandle, action: UiAction) {
+    match action {
+        UiAction::AdjustStick { left, param, delta } => {
+            capture::adjust_stick(&mut state.profile, left, param, delta);
+            state.profile_dirty = true;
+            if let Some(svc) = &rt.mapper {
+                svc.update_profile(state.profile.clone());
+            }
+            state.status_message =
+                "Updated stick settings (click Save Profile to persist)".to_string();
+        }
+        UiAction::SaveProfile => match persist_and_sync_profile(state, rt) {
+            Ok(path) => state.status_message = format!("Saved profile to '{}'", path.display()),
+            Err(err) => {
+                logger::log_error(&format!("Save profile error: {err}"));
+                state.status_message = format!("Save failed: {err}");
+            }
+        },
+        UiAction::ReloadProfile => {
+            let note = load_profile_for_selected_device(state, rt);
+            state.status_message =
+                note.unwrap_or_else(|| "Reloaded default profile for controller".to_string());
+        }
+        UiAction::ResetProfile => {
+            state.profile = state
+                .devices
+                .get(state.selected_device)
+                .map(MappingProfile::for_device)
+                .unwrap_or_else(MappingProfile::default_generic);
+            state.profile_dirty = true;
+            if let Some(svc) = &rt.mapper {
+                svc.update_profile(state.profile.clone());
+            }
+            state.status_message = "Reset controller mapping to defaults".to_string();
+        }
+        _ => {}
+    }
+}
+
 pub fn handle_action(
     state: &mut AppState,
     rt: &mut RuntimeHandle,
@@ -144,31 +199,14 @@ pub fn handle_action(
     window: &WindowHandle,
 ) {
     match action {
-        UiAction::SelectTab(tab) => {
-            state.tab = tab;
-        }
+        UiAction::SelectTab(tab) => state.tab = tab,
         UiAction::HideToTray => {
             window.hide();
             state.status_message = "Minimized to system tray".to_string();
         }
         UiAction::RefreshDevices => refresh_devices(state, rt, window),
-        UiAction::SelectDevice(idx) => {
-            if idx < state.devices.len() {
-                state.selected_device = idx;
-                let note = load_profile_for_selected_device(state, rt);
-                state.status_message = note.unwrap_or_else(|| {
-                    format!("Selected controller {}", state.active_device_name())
-                });
-            }
-        }
-        UiAction::ToggleDeviceSlot(idx) => {
-            if !state.disabled_slots.remove(&idx) {
-                state.disabled_slots.insert(idx);
-                state.status_message = format!("Paused Slot {}", idx + 1);
-            } else {
-                state.status_message = format!("Enabled Slot {}", idx + 1);
-            }
-        }
+        UiAction::SelectDevice(idx) => select_device_action(state, rt, idx),
+        UiAction::ToggleDeviceSlot(idx) => toggle_device_slot_action(state, idx),
         UiAction::ToggleMapper => toggle_mapper(state, rt, window),
         UiAction::CyclePollRate => cycle_poll_rate(state, rt, window),
         UiAction::ZeroStickCenter => zero_stick_center(state, rt, window),
@@ -198,41 +236,10 @@ pub fn handle_action(
         UiAction::BeginCapture(target) => capture::start_single_capture(state, target),
         UiAction::CancelCapture => capture::cancel_capture(state),
         UiAction::SetMappingPage(p) => state.mapping_page = p.min(1),
-        UiAction::AdjustStick { left, param, delta } => {
-            capture::adjust_stick(&mut state.profile, left, param, delta);
-            state.profile_dirty = true;
-            if let Some(svc) = &rt.mapper {
-                svc.update_profile(state.profile.clone());
-            }
-            state.status_message =
-                "Updated stick settings (click Save Profile to persist)".to_string();
-        }
-        UiAction::SaveProfile => match persist_and_sync_profile(state, rt) {
-            Ok(path) => {
-                state.status_message = format!("Saved profile to '{}'", path.display());
-            }
-            Err(err) => {
-                logger::log_error(&format!("Save profile error: {err}"));
-                state.status_message = format!("Save failed: {err}");
-            }
-        },
-        UiAction::ReloadProfile => {
-            let note = load_profile_for_selected_device(state, rt);
-            state.status_message =
-                note.unwrap_or_else(|| "Reloaded default profile for controller".to_string());
-        }
-        UiAction::ResetProfile => {
-            state.profile = state
-                .devices
-                .get(state.selected_device)
-                .map(MappingProfile::for_device)
-                .unwrap_or_else(MappingProfile::default_generic);
-            state.profile_dirty = true;
-            if let Some(svc) = &rt.mapper {
-                svc.update_profile(state.profile.clone());
-            }
-            state.status_message = "Reset controller mapping to defaults".to_string();
-        }
+        act @ (UiAction::AdjustStick { .. }
+        | UiAction::SaveProfile
+        | UiAction::ReloadProfile
+        | UiAction::ResetProfile) => handle_profile_action(state, rt, act),
         UiAction::DismissGamesAlert => state.show_games_alert = false,
         UiAction::ToggleAutoAttach => {
             state.auto_attach = !state.auto_attach;
@@ -448,27 +455,25 @@ pub fn load_profile_for_selected_device(
     rt: &mut RuntimeHandle,
 ) -> Option<String> {
     let dev: &DeviceInfo = state.devices.get(state.selected_device)?;
-    let scan = find_matching_profile_with_warnings(&state.profiles_dir, dev);
-    for warn in &scan.warnings {
-        logger::log_warn(&format!("Skipped corrupt profile: {warn}"));
-    }
-    let warn_note = if scan.warnings.is_empty() {
+    let resolved = resolve_profile_for_device(&state.profiles_dir, dev, None);
+    let warn_note = if resolved.warnings.is_empty() {
         String::new()
     } else {
         format!(
             " ({} corrupt profile(s) skipped — see log)",
-            scan.warnings.len()
+            resolved.warnings.len()
         )
     };
-    if let Some((path, loaded)) = scan.matched {
-        state.poll_rate = match loaded.poll_hz {
+    state.profile = resolved.profile;
+    state.profile_dirty = false;
+
+    if let Some(path) = resolved.path {
+        state.poll_rate = match state.profile.poll_hz {
             125 => PollRate::Hz125,
             500 => PollRate::Hz500,
             1000 => PollRate::Hz1000,
             _ => PollRate::Hz250,
         };
-        state.profile = loaded;
-        state.profile_dirty = false;
         rt.active_profile_path = Some(path.clone());
         if let Some(svc) = &rt.mapper {
             svc.update_poll_rate(state.poll_rate);
@@ -476,8 +481,6 @@ pub fn load_profile_for_selected_device(
         }
         Some(format!("Loaded profile '{}'{warn_note}", path.display()))
     } else {
-        state.profile = MappingProfile::for_device(dev);
-        state.profile_dirty = false;
         rt.active_profile_path = Some(state.profiles_dir.join(profile_filename_for_device(dev)));
         if let Some(svc) = &rt.mapper {
             svc.update_profile(state.profile.clone());
@@ -522,6 +525,9 @@ fn copy_diagnostics(state: &mut AppState) {
 mod tests {
     use std::fs;
 
+    use padbridge_core::mapping::PhysicalSource;
+    use padbridge_core::state::XboxButton;
+
     use super::*;
 
     #[test]
@@ -530,7 +536,6 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
 
-        // Point `profiles_dir` to an existing regular file so saving fails reliably.
         let blocker_file = root.join("not_a_dir");
         fs::write(&blocker_file, b"block").unwrap();
 
@@ -551,7 +556,6 @@ mod tests {
         );
         assert!(!state.status_message.contains("and saved"));
 
-        // Now point to a writable directory and verify success status.
         state.profiles_dir = root.join("profiles");
         persist_profile_with_status(
             &mut state,
@@ -565,5 +569,79 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    fn sample_device() -> DeviceInfo {
+        DeviceInfo {
+            id: "dinput-1".to_string(),
+            name: "Twin USB Gamepad".to_string(),
+            vid: 0x0810,
+            pid: 0x0001,
+            guid: "{11111111-2222-3333-4444-555555555555}".to_string(),
+            button_count: 12,
+            axis_count: 4,
+            pov_count: 1,
+            supports_ff: false,
+            status: DeviceStatus::Connected,
+        }
+    }
+
+    #[test]
+    fn persist_and_reload_profile_round_trips_poll_rate_and_bindings() {
+        let base =
+            std::env::temp_dir().join(format!("padbridge_actions_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let profiles_dir = base.join("profiles");
+
+        let mut state = AppState::new(profiles_dir.clone(), base.join("padbridge.log"));
+        state.devices = vec![sample_device()];
+        state.profile.poll_hz = 500;
+        state
+            .profile
+            .buttons
+            .insert(XboxButton::A, PhysicalSource::Button(7));
+        state.profile_dirty = true;
+
+        let mut rt = RuntimeHandle::new();
+        rt.games_list_path = base.join("games.list");
+
+        let saved_path = persist_and_sync_profile(&mut state, &mut rt).unwrap();
+        assert!(saved_path.exists());
+        assert!(!state.profile_dirty);
+        assert_eq!(rt.active_profile_path.as_ref(), Some(&saved_path));
+
+        state.profile = MappingProfile::default_generic();
+        state.poll_rate = PollRate::Hz125;
+        let note = load_profile_for_selected_device(&mut state, &mut rt);
+        assert!(note.is_some());
+        assert_eq!(state.poll_rate, PollRate::Hz500);
+        assert_eq!(
+            state.profile.buttons.get(&XboxButton::A),
+            Some(&PhysicalSource::Button(7))
+        );
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn load_profile_falls_back_to_device_default_when_missing() {
+        let base =
+            std::env::temp_dir().join(format!("padbridge_actions_default_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+
+        let mut state = AppState::new(base.join("profiles"), base.join("padbridge.log"));
+        state.devices = vec![sample_device()];
+        state.selected_device = 5;
+        let mut rt = RuntimeHandle::new();
+        sync_devices_from_runtime(&mut state, &rt);
+        assert_eq!(state.selected_device, 0);
+
+        let note = load_profile_for_selected_device(&mut state, &mut rt);
+        assert!(note.is_none());
+        assert_eq!(state.profile.device_vid, 0x0810);
+        assert!(rt.active_profile_path.is_some());
+
+        let _ = fs::remove_dir_all(&base);
+>>>>>>> refactor/a12-split-long-functions-and-proxy
     }
 }

@@ -78,126 +78,120 @@ pub fn cancel_capture(state: &mut AppState) {
     state.status_message = "Capture cancelled.".to_string();
 }
 
+fn step_capture_session(
+    session: &mut CaptureSession,
+    raw: &RawInputState,
+) -> Option<PhysicalSource> {
+    if session.waiting_for_release {
+        if !has_active_input(raw, &session.baseline) {
+            session.baseline = raw.clone();
+            session.waiting_for_release = false;
+        }
+        return None;
+    }
+    detect_physical_source(raw, &session.baseline, session.target)
+}
+
+fn commit_captured_source(
+    state: &mut AppState,
+    target: MappingTarget,
+    src: PhysicalSource,
+) -> String {
+    apply_binding(&mut state.profile, target, src);
+    state.profile_dirty = true;
+    format!("Mapped {} -> {}", target.label(), src.describe())
+}
+
 pub fn poll_capture(state: &mut AppState, raw: &RawInputState) -> CaptureOutcome {
     if let Some(mut wiz) = state.wizard.take() {
-        if wiz.capture.waiting_for_release {
-            if !has_active_input(raw, &wiz.capture.baseline) {
-                wiz.capture.baseline = raw.clone();
-                wiz.capture.waiting_for_release = false;
-            }
+        let Some(src) = step_capture_session(&mut wiz.capture, raw) else {
             state.wizard = Some(wiz);
             return CaptureOutcome::Idle;
+        };
+        let bound_desc = commit_captured_source(state, wiz.capture.target, src);
+        wiz.step += 1;
+        if wiz.step >= MappingTarget::WIZARD_ORDER.len() {
+            state.status_message = format!("{bound_desc} · Guided Calibration complete!");
+            return CaptureOutcome::WizardFinished;
         }
-        if let Some(src) = detect_physical_source(raw, &wiz.capture.baseline, wiz.capture.target) {
-            let target = wiz.capture.target;
-            apply_binding(&mut state.profile, target, src);
-            state.profile_dirty = true;
-            let bound_desc = format!("Mapped {} -> {}", target.label(), src.describe());
-            wiz.step += 1;
-            if wiz.step >= MappingTarget::WIZARD_ORDER.len() {
-                state.status_message = format!("{bound_desc} · Guided Calibration complete!");
-                return CaptureOutcome::WizardFinished;
-            }
-            let next = MappingTarget::WIZARD_ORDER[wiz.step];
-            let next_step_num = wiz.step + 1;
-            wiz.capture = CaptureSession {
-                target: next,
-                baseline: raw.clone(),
-                waiting_for_release: true,
-            };
-            state.wizard = Some(wiz);
-            state.status_message = format!(
-                "{bound_desc} · Next ({next_step_num}/{}): {}",
-                MappingTarget::WIZARD_ORDER.len(),
-                next.prompt_hint()
-            );
-            return CaptureOutcome::Updated(bound_desc);
-        }
+        let next = MappingTarget::WIZARD_ORDER[wiz.step];
+        wiz.capture = CaptureSession {
+            target: next,
+            baseline: raw.clone(),
+            waiting_for_release: true,
+        };
+        state.status_message = format!(
+            "{bound_desc} · Next ({}/{}): {}",
+            wiz.step + 1,
+            MappingTarget::WIZARD_ORDER.len(),
+            next.prompt_hint()
+        );
         state.wizard = Some(wiz);
-        return CaptureOutcome::Idle;
+        return CaptureOutcome::Updated(bound_desc);
     }
 
     if let Some(mut cap) = state.capture.take() {
-        if cap.waiting_for_release {
-            if !has_active_input(raw, &cap.baseline) {
-                cap.baseline = raw.clone();
-                cap.waiting_for_release = false;
-            }
+        let Some(src) = step_capture_session(&mut cap, raw) else {
             state.capture = Some(cap);
             return CaptureOutcome::Idle;
-        }
-        if let Some(src) = detect_physical_source(raw, &cap.baseline, cap.target) {
-            apply_binding(&mut state.profile, cap.target, src);
-            state.profile_dirty = true;
-            let msg = format!("Mapped {} -> {}", cap.target.label(), src.describe());
-            state.status_message = msg.clone();
-            return CaptureOutcome::Updated(msg);
-        }
-        state.capture = Some(cap);
+        };
+        let msg = commit_captured_source(state, cap.target, src);
+        state.status_message = msg.clone();
+        return CaptureOutcome::Updated(msg);
     }
 
     CaptureOutcome::Idle
 }
 
-pub fn apply_binding(profile: &mut MappingProfile, target: MappingTarget, src: PhysicalSource) {
+fn direct_xbox_button(target: MappingTarget) -> Option<XboxButton> {
     match target {
-        MappingTarget::ButtonA => {
-            profile.buttons.insert(XboxButton::A, src);
+        MappingTarget::ButtonA => Some(XboxButton::A),
+        MappingTarget::ButtonB => Some(XboxButton::B),
+        MappingTarget::ButtonX => Some(XboxButton::X),
+        MappingTarget::ButtonY => Some(XboxButton::Y),
+        MappingTarget::LeftBumper => Some(XboxButton::LeftShoulder),
+        MappingTarget::RightBumper => Some(XboxButton::RightShoulder),
+        MappingTarget::Back => Some(XboxButton::Back),
+        MappingTarget::Start => Some(XboxButton::Start),
+        MappingTarget::Guide => Some(XboxButton::Guide),
+        MappingTarget::LeftThumb => Some(XboxButton::LeftThumb),
+        MappingTarget::RightThumb => Some(XboxButton::RightThumb),
+        _ => None,
+    }
+}
+
+fn apply_dpad_binding(profile: &mut MappingProfile, target: MappingTarget, src: PhysicalSource) {
+    if let PhysicalSource::Pov { index } = src {
+        profile.dpad_pov = Some(index);
+        for b in [
+            XboxButton::DpadUp,
+            XboxButton::DpadDown,
+            XboxButton::DpadLeft,
+            XboxButton::DpadRight,
+        ] {
+            profile.buttons.remove(&b);
         }
-        MappingTarget::ButtonB => {
-            profile.buttons.insert(XboxButton::B, src);
-        }
-        MappingTarget::ButtonX => {
-            profile.buttons.insert(XboxButton::X, src);
-        }
-        MappingTarget::ButtonY => {
-            profile.buttons.insert(XboxButton::Y, src);
-        }
-        MappingTarget::LeftBumper => {
-            profile.buttons.insert(XboxButton::LeftShoulder, src);
-        }
-        MappingTarget::RightBumper => {
-            profile.buttons.insert(XboxButton::RightShoulder, src);
-        }
-        MappingTarget::Back => {
-            profile.buttons.insert(XboxButton::Back, src);
-        }
-        MappingTarget::Start => {
-            profile.buttons.insert(XboxButton::Start, src);
-        }
-        MappingTarget::Guide => {
-            profile.buttons.insert(XboxButton::Guide, src);
-        }
-        MappingTarget::LeftThumb => {
-            profile.buttons.insert(XboxButton::LeftThumb, src);
-        }
-        MappingTarget::RightThumb => {
-            profile.buttons.insert(XboxButton::RightThumb, src);
-        }
+        return;
+    }
+    let btn = match target {
+        MappingTarget::DpadUp => XboxButton::DpadUp,
+        MappingTarget::DpadDown => XboxButton::DpadDown,
+        MappingTarget::DpadLeft => XboxButton::DpadLeft,
+        _ => XboxButton::DpadRight,
+    };
+    profile.buttons.insert(btn, src);
+}
+
+pub fn apply_binding(profile: &mut MappingProfile, target: MappingTarget, src: PhysicalSource) {
+    if let Some(btn) = direct_xbox_button(target) {
+        profile.buttons.insert(btn, src);
+        return;
+    }
+    match target {
         MappingTarget::DpadUp
         | MappingTarget::DpadDown
         | MappingTarget::DpadLeft
-        | MappingTarget::DpadRight => {
-            if let PhysicalSource::Pov { index } = src {
-                profile.dpad_pov = Some(index);
-                for b in [
-                    XboxButton::DpadUp,
-                    XboxButton::DpadDown,
-                    XboxButton::DpadLeft,
-                    XboxButton::DpadRight,
-                ] {
-                    profile.buttons.remove(&b);
-                }
-            } else {
-                let btn = match target {
-                    MappingTarget::DpadUp => XboxButton::DpadUp,
-                    MappingTarget::DpadDown => XboxButton::DpadDown,
-                    MappingTarget::DpadLeft => XboxButton::DpadLeft,
-                    _ => XboxButton::DpadRight,
-                };
-                profile.buttons.insert(btn, src);
-            }
-        }
+        | MappingTarget::DpadRight => apply_dpad_binding(profile, target, src),
         MappingTarget::LeftTrigger => profile.left_trigger = src,
         MappingTarget::RightTrigger => profile.right_trigger = src,
         MappingTarget::LeftStickX
@@ -222,6 +216,7 @@ pub fn apply_binding(profile: &mut MappingProfile, target: MappingTarget, src: P
             profile.right_y = src;
             profile.right_stick.invert_y = false;
         }
+        _ => {}
     }
 }
 

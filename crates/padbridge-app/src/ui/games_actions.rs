@@ -228,8 +228,10 @@ mod tests {
 
     use padbridge_core::game::GameEntry;
     use padbridge_core::games_store::save_games_list;
+    use padbridge_core::pe::PeArch;
 
     use super::*;
+    use crate::installer::DiscoveredGame;
 
     #[test]
     fn disable_all_games_reports_partial_uninstall_failures() {
@@ -243,7 +245,6 @@ mod tests {
         fs::write(ok_dir.join("xinput1_3.dll"), b"ok").unwrap();
         let locked = fail_dir.join("xinput1_3.dll");
         fs::write(&locked, b"locked").unwrap();
-        // Hold an exclusive handle (no delete sharing) like a running game holding a loaded DLL.
         let lock_handle = OpenOptions::new()
             .read(true)
             .share_mode(0)
@@ -254,18 +255,22 @@ mod tests {
             GameEntry {
                 name: "GameOk".to_string(),
                 folder_path: ok_dir.display().to_string(),
+                exe_path: None,
                 arch: "x64".to_string(),
                 dll_name: "xinput1_3.dll".to_string(),
                 installed_date: "2026-11-28".to_string(),
                 installed_files: vec!["xinput1_3.dll".to_string()],
+                has_anticheat: Some(false),
             },
             GameEntry {
                 name: "GameLocked".to_string(),
                 folder_path: fail_dir.display().to_string(),
+                exe_path: None,
                 arch: "x64".to_string(),
                 dll_name: "xinput1_3.dll".to_string(),
                 installed_date: "2026-11-28".to_string(),
                 installed_files: vec!["xinput1_3.dll".to_string()],
+                has_anticheat: Some(false),
             },
         ];
 
@@ -286,5 +291,77 @@ mod tests {
 
         drop(lock_handle);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn toggle_and_enable_all_skip_anticheat_games() {
+        let base =
+            std::env::temp_dir().join(format!("padbridge_games_actions_ac_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let folder = base.join("OnlineGame");
+        let exe = folder.join("game.exe");
+
+        let mut state = AppState::new(base.join("profiles"), base.join("padbridge.log"));
+        state.discovered_games = vec![DiscoveredGame {
+            name: "OnlineGame".to_string(),
+            folder_path: folder.clone(),
+            exe_path: exe,
+            arch: PeArch::X64,
+            has_anticheat: true,
+        }];
+        let mut rt = RuntimeHandle::new();
+        rt.games_list_path = base.join("games.list");
+
+        let key = folder.to_string_lossy().to_ascii_lowercase();
+        toggle_game_by_key(&mut state, &rt, &key);
+        assert!(state.installed_games.is_empty());
+        assert!(state.status_message.contains("anti-cheat"));
+
+        enable_all_games(&mut state, &rt);
+        assert!(state.installed_games.is_empty());
+        assert!(state.status_message.contains("1 anti-cheat skipped"));
+
+        state.auto_attach = false;
+        assert!(!poll_auto_attach(&mut state, &mut rt));
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn disable_all_removes_installed_game_entries() {
+        let base = std::env::temp_dir().join(format!(
+            "padbridge_games_actions_disable_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&base);
+        let game_dir = base.join("IndieGame");
+        fs::create_dir_all(&game_dir).unwrap();
+        let dll = game_dir.join("xinput1_4.dll");
+        fs::write(&dll, b"proxy").unwrap();
+
+        let entry = GameEntry {
+            name: "IndieGame".to_string(),
+            folder_path: game_dir.to_string_lossy().to_string(),
+            exe_path: None,
+            arch: "x64".to_string(),
+            dll_name: "xinput1_4.dll".to_string(),
+            installed_date: "2026-11-28".to_string(),
+            installed_files: vec!["xinput1_4.dll".to_string()],
+            has_anticheat: Some(false),
+        };
+        let games_list = base.join("games.list");
+        save_games_list(&games_list, std::slice::from_ref(&entry)).unwrap();
+
+        let mut state = AppState::new(base.join("profiles"), base.join("padbridge.log"));
+        state.installed_games = vec![entry];
+        let mut rt = RuntimeHandle::new();
+        rt.games_list_path = games_list;
+
+        disable_all_games(&mut state, &rt);
+        assert!(state.installed_games.is_empty());
+        assert!(!dll.exists());
+        assert!(state.status_message.contains("1 game(s)"));
+
+        let _ = fs::remove_dir_all(&base);
     }
 }
