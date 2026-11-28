@@ -508,6 +508,64 @@ fn sync_shared_telemetry(
     }
 }
 
+fn init_mapper_loop_state(
+    mgr: &mut DirectInputManager,
+    profiles_dir: &Path,
+    shared: &Mutex<SharedMapperState>,
+) -> MapperLoopState {
+    let _ = mgr.refresh_devices(None);
+    let initial_devices = mgr.devices();
+    if let Ok(mut guard) = shared.lock() {
+        guard.raw_states = vec![RawInputState::default(); initial_devices.len()];
+        guard.devices = initial_devices.clone();
+    }
+    let mut slot_guids: [Option<String>; SHARED_SLOT_COUNT] = [None, None, None, None];
+    let cached_assignments = assign_devices_to_slots(&initial_devices, &mut slot_guids);
+    let cached_profiles = initial_devices
+        .iter()
+        .map(|d| resolve_profile_for_device(profiles_dir, d, None).profile)
+        .collect();
+    MapperLoopState {
+        slot_guids,
+        last_rumble_seq: [0_u32; SHARED_SLOT_COUNT],
+        last_refresh: Instant::now(),
+        cached_devices: initial_devices,
+        cached_assignments,
+        last_override: None,
+        cached_profiles,
+    }
+}
+
+fn step_mapper_iteration(
+    mgr: &mut DirectInputManager,
+    layout: &SharedMemoryLayout,
+    profiles_dir: &Path,
+    shared: &Mutex<SharedMapperState>,
+    state: &mut MapperLoopState,
+    mut cmds: LoopCommands,
+) {
+    let mut recompute_profiles = cmds.override_profile != state.last_override;
+    if cmds.force_refresh || state.last_refresh.elapsed() >= Duration::from_secs(2) {
+        let _ = mgr.refresh_devices(None);
+        state.cached_devices = mgr.devices();
+        state.cached_assignments =
+            assign_devices_to_slots(&state.cached_devices, &mut state.slot_guids);
+        state.last_refresh = Instant::now();
+        recompute_profiles = true;
+    }
+    if let Some(cal_req) = cmds.cal_req {
+        handle_calibration_request(mgr, cal_req, &mut cmds.override_profile);
+        recompute_profiles = true;
+    }
+    if recompute_profiles {
+        rebuild_cached_profiles(mgr, profiles_dir, state, cmds.override_profile.as_ref());
+    }
+
+    let batch = poll_and_publish_slots(mgr, layout, state, tick_count_ms());
+    sync_shared_telemetry(shared, cmds.poll_rate, &state.cached_devices, batch);
+    thread::sleep(cmds.poll_rate.interval());
+}
+
 fn run_mapper_loop(
     shm_name: String,
     profiles_dir: PathBuf,
@@ -526,62 +584,23 @@ fn run_mapper_loop(
     };
 
     let mut mgr = DirectInputManager::new();
-    let _ = mgr.refresh_devices(None);
-    let initial_devices = mgr.devices();
-    if let Ok(mut guard) = shared.lock() {
-        guard.raw_states = vec![RawInputState::default(); initial_devices.len()];
-        guard.devices = initial_devices.clone();
-    }
+    let mut state = init_mapper_loop_state(&mut mgr, &profiles_dir, &shared);
     shm.layout()
         .init_mapper(current_process_id(), tick_count_ms());
     let _ = ready_tx.send(Ok(()));
 
-    let mut slot_guids: [Option<String>; SHARED_SLOT_COUNT] = [None, None, None, None];
-    let cached_assignments = assign_devices_to_slots(&initial_devices, &mut slot_guids);
-    let cached_profiles = initial_devices
-        .iter()
-        .map(|d| resolve_profile_for_device(&profiles_dir, d, None).profile)
-        .collect();
-    let mut state = MapperLoopState {
-        slot_guids,
-        last_rumble_seq: [0_u32; SHARED_SLOT_COUNT],
-        last_refresh: Instant::now(),
-        cached_devices: initial_devices,
-        cached_assignments,
-        last_override: None,
-        cached_profiles,
-    };
-
     while !stop_flag.load(Ordering::Acquire) && shm.layout().is_mapper_enabled() {
-        let Some(mut cmds) = take_loop_commands(&shared) else {
+        let Some(cmds) = take_loop_commands(&shared) else {
             break;
         };
-
-        let mut recompute_profiles = cmds.override_profile != state.last_override;
-        if cmds.force_refresh || state.last_refresh.elapsed() >= Duration::from_secs(2) {
-            let _ = mgr.refresh_devices(None);
-            state.cached_devices = mgr.devices();
-            state.cached_assignments =
-                assign_devices_to_slots(&state.cached_devices, &mut state.slot_guids);
-            state.last_refresh = Instant::now();
-            recompute_profiles = true;
-        }
-        if let Some(cal_req) = cmds.cal_req {
-            handle_calibration_request(&mut mgr, cal_req, &mut cmds.override_profile);
-            recompute_profiles = true;
-        }
-        if recompute_profiles {
-            rebuild_cached_profiles(
-                &mut mgr,
-                &profiles_dir,
-                &mut state,
-                cmds.override_profile.as_ref(),
-            );
-        }
-
-        let batch = poll_and_publish_slots(&mut mgr, shm.layout(), &mut state, tick_count_ms());
-        sync_shared_telemetry(&shared, cmds.poll_rate, &state.cached_devices, batch);
-        thread::sleep(cmds.poll_rate.interval());
+        step_mapper_iteration(
+            &mut mgr,
+            shm.layout(),
+            &profiles_dir,
+            &shared,
+            &mut state,
+            cmds,
+        );
     }
 
     shm.layout().stop_mapper();

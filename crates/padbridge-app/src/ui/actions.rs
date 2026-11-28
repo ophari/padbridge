@@ -126,57 +126,26 @@ pub fn tick_runtime(state: &mut AppState, rt: &mut RuntimeHandle, window: &Windo
     needs_repaint
 }
 
-pub fn handle_action(
-    state: &mut AppState,
-    rt: &mut RuntimeHandle,
-    action: UiAction,
-    window: &WindowHandle,
-) {
+fn select_device_action(state: &mut AppState, rt: &mut RuntimeHandle, idx: usize) {
+    if idx < state.devices.len() {
+        state.selected_device = idx;
+        let note = load_profile_for_selected_device(state, rt);
+        state.status_message =
+            note.unwrap_or_else(|| format!("Selected controller {}", state.active_device_name()));
+    }
+}
+
+fn toggle_device_slot_action(state: &mut AppState, idx: usize) {
+    if !state.disabled_slots.remove(&idx) {
+        state.disabled_slots.insert(idx);
+        state.status_message = format!("Paused Slot {}", idx + 1);
+    } else {
+        state.status_message = format!("Enabled Slot {}", idx + 1);
+    }
+}
+
+fn handle_profile_action(state: &mut AppState, rt: &mut RuntimeHandle, action: UiAction) {
     match action {
-        UiAction::SelectTab(tab) => {
-            state.tab = tab;
-        }
-        UiAction::HideToTray => {
-            window.hide();
-            state.status_message = "Minimized to system tray".to_string();
-        }
-        UiAction::RefreshDevices => refresh_devices(state, rt, window),
-        UiAction::SelectDevice(idx) => {
-            if idx < state.devices.len() {
-                state.selected_device = idx;
-                let note = load_profile_for_selected_device(state, rt);
-                state.status_message = note.unwrap_or_else(|| {
-                    format!("Selected controller {}", state.active_device_name())
-                });
-            }
-        }
-        UiAction::ToggleDeviceSlot(idx) => {
-            if !state.disabled_slots.remove(&idx) {
-                state.disabled_slots.insert(idx);
-                state.status_message = format!("Paused Slot {}", idx + 1);
-            } else {
-                state.status_message = format!("Enabled Slot {}", idx + 1);
-            }
-        }
-        UiAction::ToggleMapper => toggle_mapper(state, rt, window),
-        UiAction::CyclePollRate => cycle_poll_rate(state, rt, window),
-        UiAction::ZeroStickCenter => zero_stick_center(state, rt, window),
-        UiAction::StartWizard => {
-            state.tab = ScreenTab::Calibrate;
-            capture::start_wizard(state);
-        }
-        UiAction::WizardSkip => {
-            if capture::skip_wizard_step(state) {
-                let _ = persist_and_sync_profile(state, rt);
-            }
-        }
-        UiAction::WizardFinish => {
-            capture::finish_wizard(state);
-            let _ = persist_and_sync_profile(state, rt);
-        }
-        UiAction::BeginCapture(target) => capture::start_single_capture(state, target),
-        UiAction::CancelCapture => capture::cancel_capture(state),
-        UiAction::SetMappingPage(p) => state.mapping_page = p.min(1),
         UiAction::AdjustStick { left, param, delta } => {
             capture::adjust_stick(&mut state.profile, left, param, delta);
             state.profile_dirty = true;
@@ -187,9 +156,7 @@ pub fn handle_action(
                 "Updated stick settings (click Save Profile to persist)".to_string();
         }
         UiAction::SaveProfile => match persist_and_sync_profile(state, rt) {
-            Ok(path) => {
-                state.status_message = format!("Saved profile to '{}'", path.display());
-            }
+            Ok(path) => state.status_message = format!("Saved profile to '{}'", path.display()),
             Err(err) => {
                 logger::log_error(&format!("Save profile error: {err}"));
                 state.status_message = format!("Save failed: {err}");
@@ -212,6 +179,48 @@ pub fn handle_action(
             }
             state.status_message = "Reset controller mapping to defaults".to_string();
         }
+        _ => {}
+    }
+}
+
+pub fn handle_action(
+    state: &mut AppState,
+    rt: &mut RuntimeHandle,
+    action: UiAction,
+    window: &WindowHandle,
+) {
+    match action {
+        UiAction::SelectTab(tab) => state.tab = tab,
+        UiAction::HideToTray => {
+            window.hide();
+            state.status_message = "Minimized to system tray".to_string();
+        }
+        UiAction::RefreshDevices => refresh_devices(state, rt, window),
+        UiAction::SelectDevice(idx) => select_device_action(state, rt, idx),
+        UiAction::ToggleDeviceSlot(idx) => toggle_device_slot_action(state, idx),
+        UiAction::ToggleMapper => toggle_mapper(state, rt, window),
+        UiAction::CyclePollRate => cycle_poll_rate(state, rt, window),
+        UiAction::ZeroStickCenter => zero_stick_center(state, rt, window),
+        UiAction::StartWizard => {
+            state.tab = ScreenTab::Calibrate;
+            capture::start_wizard(state);
+        }
+        UiAction::WizardSkip => {
+            if capture::skip_wizard_step(state) {
+                let _ = persist_and_sync_profile(state, rt);
+            }
+        }
+        UiAction::WizardFinish => {
+            capture::finish_wizard(state);
+            let _ = persist_and_sync_profile(state, rt);
+        }
+        UiAction::BeginCapture(target) => capture::start_single_capture(state, target),
+        UiAction::CancelCapture => capture::cancel_capture(state),
+        UiAction::SetMappingPage(p) => state.mapping_page = p.min(1),
+        act @ (UiAction::AdjustStick { .. }
+        | UiAction::SaveProfile
+        | UiAction::ReloadProfile
+        | UiAction::ResetProfile) => handle_profile_action(state, rt, act),
         UiAction::DismissGamesAlert => state.show_games_alert = false,
         UiAction::ToggleAutoAttach => {
             state.auto_attach = !state.auto_attach;
