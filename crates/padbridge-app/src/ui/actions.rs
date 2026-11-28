@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
+use padbridge_core::calibration::DeviceCalibration;
 use padbridge_core::config::{
     find_matching_profile, profile_filename_for_device, save_profile_file,
 };
@@ -26,6 +27,7 @@ pub struct RuntimeHandle {
     pub active_profile_path: Option<PathBuf>,
     pub games_list_path: PathBuf,
     pub seen_pids: HashSet<u32>,
+    pub auto_centered_guids: HashSet<String>,
     pub tick: u64,
 }
 
@@ -37,6 +39,7 @@ impl RuntimeHandle {
             active_profile_path: None,
             games_list_path: default_games_list_path(),
             seen_pids: HashSet::new(),
+            auto_centered_guids: HashSet::new(),
             tick: 0,
         }
     }
@@ -59,6 +62,7 @@ pub fn init_runtime(state: &mut AppState, rt: &mut RuntimeHandle, window: &Windo
     ensure_mapper_started(state, rt, window);
     sync_devices_from_runtime(state, rt);
     let _ = load_profile_for_selected_device(state, rt);
+    auto_center_new_devices(state, rt);
 }
 
 pub fn tick_runtime(state: &mut AppState, rt: &mut RuntimeHandle, window: &WindowHandle) -> bool {
@@ -83,6 +87,8 @@ pub fn tick_runtime(state: &mut AppState, rt: &mut RuntimeHandle, window: &Windo
                     if state.selected_device >= state.devices.len() && !state.devices.is_empty() {
                         state.selected_device = 0;
                     }
+                    let _ = load_profile_for_selected_device(state, rt);
+                    auto_center_new_devices(state, rt);
                     needs_repaint = true;
                 }
             }
@@ -176,13 +182,7 @@ pub fn handle_action(
         UiAction::CancelCapture => capture::cancel_capture(state),
         UiAction::SetMappingPage(p) => state.mapping_page = p.min(1),
         UiAction::AdjustStick { left, param, delta } => {
-            capture::adjust_stick(&mut state.profile, left, param, delta);
-            state.profile_dirty = true;
-            if let Some(svc) = &rt.mapper {
-                svc.update_profile(state.profile.clone());
-            }
-            state.status_message =
-                "Updated stick settings (click Save Profile to persist)".to_string();
+            apply_stick_adjustment(state, rt, left, param, delta);
         }
         UiAction::SaveProfile => match persist_and_sync_profile(state, rt) {
             Ok(path) => {
@@ -204,11 +204,13 @@ pub fn handle_action(
                 .get(state.selected_device)
                 .map(MappingProfile::for_device)
                 .unwrap_or_else(MappingProfile::default_generic);
-            state.profile_dirty = true;
-            if let Some(svc) = &rt.mapper {
-                svc.update_profile(state.profile.clone());
+            match persist_and_sync_profile(state, rt) {
+                Ok(_) => state.status_message = "Pengaturan stik dikembalikan ke awal.".to_string(),
+                Err(err) => {
+                    logger::log_error(&format!("Auto-save reset failed: {err}"));
+                    state.status_message = format!("Gagal menyimpan pengaturan: {err}");
+                }
             }
-            state.status_message = "Reset controller mapping to defaults".to_string();
         }
         UiAction::DismissGamesAlert => state.show_games_alert = false,
         UiAction::ToggleAutoAttach => {
@@ -424,5 +426,95 @@ pub fn load_profile_for_selected_device(
             svc.update_profile(state.profile.clone());
         }
         None
+    }
+}
+
+pub fn apply_stick_adjustment(
+    state: &mut AppState,
+    rt: &mut RuntimeHandle,
+    left: bool,
+    param: crate::ui::state::StickParam,
+    delta: i32,
+) {
+    capture::adjust_stick(&mut state.profile, left, param, delta);
+    match persist_and_sync_profile(state, rt) {
+        Ok(_) => state.status_message = "Pengaturan stik tersimpan otomatis.".to_string(),
+        Err(err) => {
+            logger::log_error(&format!("Auto-save stick settings failed: {err}"));
+            state.status_message = format!("Gagal menyimpan pengaturan: {err}");
+        }
+    }
+}
+
+fn auto_center_new_devices(state: &mut AppState, rt: &mut RuntimeHandle) {
+    let Some(dev) = state.devices.get(state.selected_device) else {
+        return;
+    };
+    if dev.status != DeviceStatus::Connected || dev.guid.is_empty() {
+        return;
+    }
+    let key = dev.guid.to_ascii_lowercase();
+    if !rt.auto_centered_guids.insert(key) {
+        return;
+    }
+    if state.profile.calibration != DeviceCalibration::default() {
+        return;
+    }
+    if let Some(svc) = &rt.mapper
+        && svc.is_running()
+        && let Some(cal) = svc.calibrate_center(state.selected_device)
+    {
+        state.profile.calibration = cal;
+        let _ = persist_and_sync_profile(state, rt);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use crate::ui::state::StickParam;
+
+    use super::*;
+
+    #[test]
+    fn stick_adjustment_auto_saves_and_persists_after_restart() {
+        let base =
+            std::env::temp_dir().join(format!("padbridge_b5_autosave_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let profiles_dir = base.join("profiles");
+
+        let dev = DeviceInfo {
+            id: "dinput-1".to_string(),
+            name: "Twin USB Gamepad".to_string(),
+            vid: 0x0810,
+            pid: 0x0001,
+            guid: "{11111111-2222-3333-4444-555555555555}".to_string(),
+            button_count: 12,
+            axis_count: 4,
+            pov_count: 1,
+            supports_ff: false,
+            status: DeviceStatus::Connected,
+        };
+
+        let mut state = AppState::new(profiles_dir.clone(), base.join("padbridge.log"));
+        state.devices = vec![dev.clone()];
+        let mut rt = RuntimeHandle::new();
+        rt.games_list_path = base.join("games.list");
+
+        apply_stick_adjustment(&mut state, &mut rt, true, StickParam::InvertX, 0);
+        assert!(state.profile.left_stick.invert_x);
+        assert!(!state.profile_dirty);
+
+        // Simulate app restart with fresh AppState + RuntimeHandle
+        let mut restarted = AppState::new(profiles_dir, base.join("padbridge.log"));
+        restarted.devices = vec![dev];
+        let mut restarted_rt = RuntimeHandle::new();
+        restarted_rt.games_list_path = base.join("games.list");
+        let loaded = load_profile_for_selected_device(&mut restarted, &mut restarted_rt);
+        assert!(loaded.is_some());
+        assert!(restarted.profile.left_stick.invert_x);
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

@@ -26,13 +26,19 @@ pub fn draw(ctx: &mut UiCtx<'_, '_>, state: &AppState) {
         )
     };
 
-    ctx.page_header(x, y, cw - 180, title, subtitle);
+    ctx.page_header(x, y, cw - 340, title, subtitle);
 
     ctx.button(
-        Rect::new(x + cw - 140, y + 8, 140, 36),
+        Rect::new(x + cw - 332, y + 8, 128, 36),
         "Cari Ulang",
         ButtonVariant::Secondary,
         UiAction::RefreshDevices,
+    );
+    ctx.button(
+        Rect::new(x + cw - 194, y + 8, 194, 36),
+        "Stik ngaco? Perbaiki",
+        ButtonVariant::Primary,
+        UiAction::StartWizard,
     );
 
     draw_status_banner(ctx, state, connected_count, x, y + 66, cw);

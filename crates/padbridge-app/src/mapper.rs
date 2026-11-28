@@ -371,7 +371,9 @@ fn run_mapper_loop(
                 .map(|d| resolve_slot_profile(&profiles_dir, d, override_profile.as_ref()))
                 .collect();
             for (dev_idx, prof) in cached_profiles.iter().enumerate() {
-                mgr.set_calibration(dev_idx, prof.calibration);
+                if prof.calibration != DeviceCalibration::default() {
+                    mgr.set_calibration(dev_idx, prof.calibration);
+                }
             }
             last_override = override_profile.clone();
         }

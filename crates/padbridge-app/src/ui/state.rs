@@ -15,7 +15,6 @@ use crate::mapper::MapperTelemetry;
 pub enum ScreenTab {
     Devices,
     Calibrate,
-    #[allow(dead_code)] // Opened from inside the repair flow (B5), not from the tab bar.
     Mapping,
     Games,
 }

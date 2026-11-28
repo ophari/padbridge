@@ -1,8 +1,8 @@
-use padbridge_ffi::{Rect, TextAlign};
+use padbridge_ffi::Rect;
 
 use crate::ui::components::{BadgeStyle, ButtonVariant, UiCtx};
 use crate::ui::gamepad;
-use crate::ui::state::{AppState, MappingTarget, UiAction};
+use crate::ui::state::{AppState, MappingTarget, ScreenTab, UiAction};
 use crate::ui::theme;
 
 pub fn draw(ctx: &mut UiCtx<'_, '_>, state: &AppState) {
@@ -15,44 +15,36 @@ pub fn draw(ctx: &mut UiCtx<'_, '_>, state: &AppState) {
     ctx.page_header(
         x,
         y,
-        cw - 350,
-        "Interactive Controller Calibrate & Live Test",
-        "Click any button or stick on the visual gamepad to bind it, or launch Guided Calibrate.",
-    );
-
-    // Active device badge next to subtitle / top controls
-    let dev_name = state.active_device_name();
-    let pill_w = (dev_name.len() as i32 * 7 + 34).clamp(110, 220);
-    let dev_style = if state.devices.is_empty() {
-        BadgeStyle::Neutral
-    } else {
-        BadgeStyle::Success
-    };
-    ctx.badge_pill(
-        Rect::new(x + cw - 344 - pill_w - 12, y + 12, pill_w, 26),
-        dev_name,
-        dev_style,
-        true,
+        cw - 400,
+        "Perbaiki Stik",
+        "Ikuti panduan tombol di bawah, atau klik tombol di gambar stik untuk ubah satu per satu.",
     );
 
     ctx.button(
-        Rect::new(x + cw - 344, y + 8, 148, 36),
-        "Zero Stick Center",
+        Rect::new(x + cw - 388, y + 8, 96, 36),
+        "Kembali",
         ButtonVariant::Secondary,
-        UiAction::ZeroStickCenter,
+        UiAction::SelectTab(ScreenTab::Devices),
+    );
+
+    ctx.button(
+        Rect::new(x + cw - 282, y + 8, 134, 36),
+        "Ubah Mapping",
+        ButtonVariant::Secondary,
+        UiAction::SelectTab(ScreenTab::Mapping),
     );
 
     if state.wizard.is_some() {
         ctx.button(
-            Rect::new(x + cw - 186, y + 8, 186, 36),
-            "Finish Guided Calibrate",
+            Rect::new(x + cw - 138, y + 8, 138, 36),
+            "Selesai",
             ButtonVariant::Warning,
             UiAction::WizardFinish,
         );
     } else {
         ctx.button(
-            Rect::new(x + cw - 186, y + 8, 186, 36),
-            "Start Guided Calibrate",
+            Rect::new(x + cw - 138, y + 8, 138, 36),
+            "Mulai Panduan",
             ButtonVariant::Primary,
             UiAction::StartWizard,
         );
@@ -63,14 +55,14 @@ pub fn draw(ctx: &mut UiCtx<'_, '_>, state: &AppState) {
         let banner = Rect::new(x, canvas_y, cw, 44);
         let msg = if wiz.capture.waiting_for_release {
             format!(
-                "Step {}/{}: Release sticks/buttons first, then {}...",
+                "Langkah {}/{}: Lepas stik & tombol dulu, lalu {}...",
                 wiz.step + 1,
                 MappingTarget::WIZARD_ORDER.len(),
                 wiz.capture.target.prompt_hint()
             )
         } else {
             format!(
-                "Step {}/{}: {} on your physical controller now!",
+                "Langkah {}/{}: Tekan / gerakkan {} di stik lo sekarang!",
                 wiz.step + 1,
                 MappingTarget::WIZARD_ORDER.len(),
                 wiz.capture.target.prompt_hint()
@@ -79,13 +71,13 @@ pub fn draw(ctx: &mut UiCtx<'_, '_>, state: &AppState) {
         ctx.alert_bar(banner, &msg, BadgeStyle::Warning, None);
         ctx.button(
             Rect::new(banner.x + banner.w - 188, banner.y + 7, 86, 30),
-            "Skip Step",
+            "Lewati",
             ButtonVariant::Secondary,
             UiAction::WizardSkip,
         );
         ctx.button(
             Rect::new(banner.x + banner.w - 94, banner.y + 7, 84, 30),
-            "Finish",
+            "Selesai",
             ButtonVariant::Primary,
             UiAction::WizardFinish,
         );
@@ -93,7 +85,7 @@ pub fn draw(ctx: &mut UiCtx<'_, '_>, state: &AppState) {
     } else if let Some(cap) = &state.capture {
         let banner = Rect::new(x, canvas_y, cw, 42);
         let msg = format!(
-            "Capturing {} — {} on your physical gamepad...",
+            "Mengatur {} — tekan / gerakkan {} di stik lo...",
             cap.target.label(),
             cap.target.prompt_hint()
         );
@@ -108,7 +100,4 @@ pub fn draw(ctx: &mut UiCtx<'_, '_>, state: &AppState) {
 
     let canvas_h = (h - theme::FOOTER_H - 18 - canvas_y).max(360);
     gamepad::draw_interactive_gamepad(ctx, state, Rect::new(x, canvas_y, cw, canvas_h));
-
-    // Tiny subtle footer hint right above status bar only if needed (kept clean)
-    let _ = TextAlign::Left;
 }

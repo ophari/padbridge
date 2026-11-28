@@ -398,7 +398,18 @@ fn open_and_configure(
                     c.supports_ff,
                 )
             });
-            let cal = configure_device_handle(&handle, window);
+            let mut cal = configure_device_handle(&handle, window);
+            // Auto-center stick axes on first connect (B5) assuming controller starts at rest.
+            if let Some(ref mut device_cal) = cal
+                && let Ok(joy) = handle.poll_state()
+            {
+                let initial = RawInputState {
+                    axes: joy.axes,
+                    buttons: joy.buttons,
+                    povs: [joy.povs[0], joy.povs[1]],
+                };
+                device_cal.capture_center(&initial);
+            }
             (Some(handle), cal, caps)
         }
         Err(_) => (None, None, None),
