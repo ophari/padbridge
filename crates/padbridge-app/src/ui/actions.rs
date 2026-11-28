@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use padbridge_core::config::{
-    find_matching_profile, profile_filename_for_device, save_profile_file,
+    find_matching_profile_with_warnings, profile_filename_for_device, save_profile_file,
 };
 use padbridge_core::games_store::load_games_list;
 use padbridge_core::mapping::{MappingProfile, map_input};
@@ -110,8 +110,17 @@ pub fn tick_runtime(state: &mut AppState, rt: &mut RuntimeHandle, window: &Windo
         let raw_snapshot = state.raw_state.clone();
         match capture::poll_capture(state, &raw_snapshot) {
             CaptureOutcome::Idle => {}
-            CaptureOutcome::Updated(_) | CaptureOutcome::WizardFinished => {
-                let _ = persist_and_sync_profile(state, rt);
+            CaptureOutcome::Updated(_) => {
+                persist_profile_with_status(state, rt, None, "Captured, but save failed");
+                needs_repaint = true;
+            }
+            CaptureOutcome::WizardFinished => {
+                persist_profile_with_status(
+                    state,
+                    rt,
+                    Some("Guided Calibration complete and saved."),
+                    "Calibration complete, but save failed",
+                );
                 needs_repaint = true;
             }
         }
@@ -169,12 +178,22 @@ pub fn handle_action(
         }
         UiAction::WizardSkip => {
             if capture::skip_wizard_step(state) {
-                let _ = persist_and_sync_profile(state, rt);
+                persist_profile_with_status(
+                    state,
+                    rt,
+                    Some("Guided Calibration complete and saved."),
+                    "Calibration complete, but save failed",
+                );
             }
         }
         UiAction::WizardFinish => {
             capture::finish_wizard(state);
-            let _ = persist_and_sync_profile(state, rt);
+            persist_profile_with_status(
+                state,
+                rt,
+                Some("Guided Calibration finished and saved."),
+                "Calibration finished, but save failed",
+            );
         }
         UiAction::BeginCapture(target) => capture::start_single_capture(state, target),
         UiAction::CancelCapture => capture::cancel_capture(state),
@@ -369,10 +388,33 @@ fn zero_stick_center(state: &mut AppState, rt: &mut RuntimeHandle, window: &Wind
         }
     };
     if ok {
-        let _ = persist_and_sync_profile(state, rt);
-        state.status_message = "Zeroed stick centers and saved calibration.".to_string();
+        persist_profile_with_status(
+            state,
+            rt,
+            Some("Zeroed stick centers and saved calibration."),
+            "Zeroed stick centers, but save failed",
+        );
     } else {
         state.status_message = "No active controller available to zero stick center.".to_string();
+    }
+}
+
+fn persist_profile_with_status(
+    state: &mut AppState,
+    rt: &mut RuntimeHandle,
+    ok_status: Option<&str>,
+    err_prefix: &str,
+) {
+    match persist_and_sync_profile(state, rt) {
+        Ok(_) => {
+            if let Some(msg) = ok_status {
+                state.status_message = msg.to_string();
+            }
+        }
+        Err(err) => {
+            logger::log_error(&format!("{err_prefix}: {err}"));
+            state.status_message = format!("{err_prefix}: {err}");
+        }
     }
 }
 
@@ -406,7 +448,19 @@ pub fn load_profile_for_selected_device(
     rt: &mut RuntimeHandle,
 ) -> Option<String> {
     let dev: &DeviceInfo = state.devices.get(state.selected_device)?;
-    if let Some((path, loaded)) = find_matching_profile(&state.profiles_dir, dev) {
+    let scan = find_matching_profile_with_warnings(&state.profiles_dir, dev);
+    for warn in &scan.warnings {
+        logger::log_warn(&format!("Skipped corrupt profile: {warn}"));
+    }
+    let warn_note = if scan.warnings.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " ({} corrupt profile(s) skipped — see log)",
+            scan.warnings.len()
+        )
+    };
+    if let Some((path, loaded)) = scan.matched {
         state.poll_rate = match loaded.poll_hz {
             125 => PollRate::Hz125,
             500 => PollRate::Hz500,
@@ -420,7 +474,7 @@ pub fn load_profile_for_selected_device(
             svc.update_poll_rate(state.poll_rate);
             svc.update_profile(state.profile.clone());
         }
-        Some(format!("Loaded profile '{}'", path.display()))
+        Some(format!("Loaded profile '{}'{warn_note}", path.display()))
     } else {
         state.profile = MappingProfile::for_device(dev);
         state.profile_dirty = false;
@@ -428,7 +482,11 @@ pub fn load_profile_for_selected_device(
         if let Some(svc) = &rt.mapper {
             svc.update_profile(state.profile.clone());
         }
-        None
+        if warn_note.is_empty() {
+            None
+        } else {
+            Some(format!("Using default profile{warn_note}"))
+        }
     }
 }
 
@@ -457,5 +515,55 @@ fn copy_diagnostics(state: &mut AppState) {
         state.status_message = "Diagnostics copied to clipboard!".to_string();
     } else {
         state.status_message = "Failed to open Windows clipboard.".to_string();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+
+    #[test]
+    fn persist_profile_with_status_reports_failure_instead_of_claiming_saved() {
+        let root = std::env::temp_dir().join(format!("padbridge_a9_save_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+
+        // Point `profiles_dir` to an existing regular file so saving fails reliably.
+        let blocker_file = root.join("not_a_dir");
+        fs::write(&blocker_file, b"block").unwrap();
+
+        let mut state = AppState::new(blocker_file.clone(), root.join("padbridge.log"));
+        let mut rt = RuntimeHandle::new();
+        rt.games_list_path = root.join("games.list");
+
+        persist_profile_with_status(
+            &mut state,
+            &mut rt,
+            Some("Guided Calibration finished and saved."),
+            "Calibration finished, but save failed",
+        );
+        assert!(
+            state
+                .status_message
+                .starts_with("Calibration finished, but save failed:")
+        );
+        assert!(!state.status_message.contains("and saved"));
+
+        // Now point to a writable directory and verify success status.
+        state.profiles_dir = root.join("profiles");
+        persist_profile_with_status(
+            &mut state,
+            &mut rt,
+            Some("Guided Calibration finished and saved."),
+            "Calibration finished, but save failed",
+        );
+        assert_eq!(
+            state.status_message,
+            "Guided Calibration finished and saved."
+        );
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

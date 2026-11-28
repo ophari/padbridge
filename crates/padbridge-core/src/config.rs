@@ -433,8 +433,20 @@ pub fn profile_filename_for_device(dev: &DeviceInfo) -> String {
     }
 }
 
-pub fn find_matching_profile(dir: &Path, dev: &DeviceInfo) -> Option<(PathBuf, MappingProfile)> {
-    let entries = fs::read_dir(dir).ok()?;
+#[derive(Clone, Debug)]
+pub struct ProfileScanResult {
+    pub matched: Option<(PathBuf, MappingProfile)>,
+    pub warnings: Vec<ConfigError>,
+}
+
+pub fn find_matching_profile_with_warnings(dir: &Path, dev: &DeviceInfo) -> ProfileScanResult {
+    let mut warnings = Vec::new();
+    let Ok(entries) = fs::read_dir(dir) else {
+        return ProfileScanResult {
+            matched: None,
+            warnings,
+        };
+    };
     let mut best: Option<(u8, PathBuf, MappingProfile)> = None;
 
     for entry in entries.flatten() {
@@ -442,8 +454,12 @@ pub fn find_matching_profile(dir: &Path, dev: &DeviceInfo) -> Option<(PathBuf, M
         if path.extension().and_then(|s| s.to_str()) != Some("padbridge") {
             continue;
         }
-        let Ok(profile) = parse_profile_file(&path) else {
-            continue;
+        let profile = match parse_profile_file(&path) {
+            Ok(p) => p,
+            Err(err) => {
+                warnings.push(err);
+                continue;
+            }
         };
 
         let score = if !dev.guid.is_empty()
@@ -467,7 +483,14 @@ pub fn find_matching_profile(dir: &Path, dev: &DeviceInfo) -> Option<(PathBuf, M
         }
     }
 
-    best.map(|(_, path, profile)| (path, profile))
+    ProfileScanResult {
+        matched: best.map(|(_, path, profile)| (path, profile)),
+        warnings,
+    }
+}
+
+pub fn find_matching_profile(dir: &Path, dev: &DeviceInfo) -> Option<(PathBuf, MappingProfile)> {
+    find_matching_profile_with_warnings(dir, dev).matched
 }
 
 #[derive(Copy, Clone, Default)]
@@ -890,6 +913,36 @@ curve = 1.0\r\n";
             loaded2.buttons.get(&XboxButton::A),
             Some(&PhysicalSource::Button(9))
         );
+
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn find_matching_profile_reports_corrupt_profile_warnings() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("padbridge_corrupt_scan_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).unwrap();
+        fs::write(temp_dir.join("broken.padbridge"), "schema = 999\n").unwrap();
+
+        let dev = DeviceInfo {
+            id: "dinput-1".to_string(),
+            name: "Twin USB Gamepad".to_string(),
+            vid: 0x0810,
+            pid: 0x0001,
+            guid: "{11111111-2222-3333-4444-555555555555}".to_string(),
+            button_count: 12,
+            axis_count: 4,
+            pov_count: 1,
+            supports_ff: false,
+            status: DeviceStatus::Connected,
+        };
+
+        let scan = find_matching_profile_with_warnings(&temp_dir, &dev);
+        assert!(scan.matched.is_none());
+        assert_eq!(scan.warnings.len(), 1);
+        assert_eq!(scan.warnings[0].line, 1);
+        assert!(scan.warnings[0].file.ends_with("broken.padbridge"));
 
         let _ = fs::remove_dir_all(&temp_dir);
     }

@@ -141,14 +141,23 @@ pub fn enable_all_games(state: &mut AppState, rt: &RuntimeHandle) {
 
 pub fn disable_all_games(state: &mut AppState, rt: &RuntimeHandle) {
     let mut removed = 0usize;
+    let mut failed = 0usize;
     let current = state.installed_games.clone();
     for entry in &current {
-        if uninstall_from_game_folder(entry, &rt.games_list_path).is_ok() {
-            removed += 1;
+        match uninstall_from_game_folder(entry, &rt.games_list_path) {
+            Ok(_) => removed += 1,
+            Err(err) => {
+                failed += 1;
+                logger::log_error(&format!("Disable All failed for '{}': {err}", entry.name));
+            }
         }
     }
     state.installed_games = load_games_list(&rt.games_list_path).unwrap_or_default();
-    state.status_message = format!("Disabled PadBridge on {removed} game(s).");
+    state.status_message = if failed == 0 {
+        format!("Disabled PadBridge on {removed} game(s).")
+    } else {
+        format!("Disabled PadBridge on {removed} game(s) ({failed} failed — see log).")
+    };
 }
 
 pub fn open_game_folder(state: &mut AppState, folder: &str) {
@@ -210,4 +219,72 @@ pub fn poll_auto_attach(state: &mut AppState, rt: &mut RuntimeHandle) -> bool {
         }
     }
     changed
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs::{self, OpenOptions};
+    use std::os::windows::fs::OpenOptionsExt;
+
+    use padbridge_core::game::GameEntry;
+    use padbridge_core::games_store::save_games_list;
+
+    use super::*;
+
+    #[test]
+    fn disable_all_games_reports_partial_uninstall_failures() {
+        let root = std::env::temp_dir().join(format!("padbridge_a9_dis_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let ok_dir = root.join("GameOk");
+        let fail_dir = root.join("GameLocked");
+        fs::create_dir_all(&ok_dir).unwrap();
+        fs::create_dir_all(&fail_dir).unwrap();
+
+        fs::write(ok_dir.join("xinput1_3.dll"), b"ok").unwrap();
+        let locked = fail_dir.join("xinput1_3.dll");
+        fs::write(&locked, b"locked").unwrap();
+        // Hold an exclusive handle (no delete sharing) like a running game holding a loaded DLL.
+        let lock_handle = OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&locked)
+            .unwrap();
+
+        let entries = vec![
+            GameEntry {
+                name: "GameOk".to_string(),
+                folder_path: ok_dir.display().to_string(),
+                arch: "x64".to_string(),
+                dll_name: "xinput1_3.dll".to_string(),
+                installed_date: "2026-11-28".to_string(),
+                installed_files: vec!["xinput1_3.dll".to_string()],
+            },
+            GameEntry {
+                name: "GameLocked".to_string(),
+                folder_path: fail_dir.display().to_string(),
+                arch: "x64".to_string(),
+                dll_name: "xinput1_3.dll".to_string(),
+                installed_date: "2026-11-28".to_string(),
+                installed_files: vec!["xinput1_3.dll".to_string()],
+            },
+        ];
+
+        let games_list = root.join("games.list");
+        save_games_list(&games_list, &entries).unwrap();
+
+        let mut state = AppState::new(root.join("profiles"), root.join("padbridge.log"));
+        state.installed_games = entries;
+        let mut rt = RuntimeHandle::new();
+        rt.games_list_path = games_list;
+
+        disable_all_games(&mut state, &rt);
+        assert!(
+            state.status_message.contains("1 game(s)") && state.status_message.contains("1 failed"),
+            "unexpected status: {}",
+            state.status_message
+        );
+
+        drop(lock_handle);
+        let _ = fs::remove_dir_all(&root);
+    }
 }

@@ -69,7 +69,7 @@ pub fn skip_wizard_step(state: &mut AppState) -> bool {
 pub fn finish_wizard(state: &mut AppState) {
     state.wizard = None;
     state.capture = None;
-    state.status_message = "Guided Calibration finished and saved.".to_string();
+    state.status_message = "Guided Calibration finished.".to_string();
 }
 
 pub fn cancel_capture(state: &mut AppState) {
