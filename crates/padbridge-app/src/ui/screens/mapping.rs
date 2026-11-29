@@ -15,24 +15,24 @@ pub fn draw(ctx: &mut UiCtx<'_, '_>, state: &AppState) {
     let cw = w - theme::PAD_X * 2;
     let y = theme::CONTENT_TOP;
 
-    let title = format!("Ubah Mapping — {}", state.active_device_name());
+    let title = format!("Edit Mapping — {}", state.active_device_name());
     ctx.page_header(
         x,
         y,
         cw - 310,
         &title,
-        "Klik baris tombol untuk ubah, atau atur sensitivitas analog. Semua perubahan tersimpan otomatis.",
+        "Click any row to remap, or tune stick sensitivity. All changes save automatically.",
     );
 
     ctx.button(
         Rect::new(x + cw - 294, y + 8, 108, 36),
-        "Kembali",
+        "Back",
         ButtonVariant::Secondary,
         UiAction::SelectTab(ScreenTab::Calibrate),
     );
     ctx.button(
         Rect::new(x + cw - 176, y + 8, 176, 36),
-        "Mulai Panduan",
+        "Start Guide",
         ButtonVariant::Primary,
         UiAction::StartWizard,
     );
@@ -185,7 +185,7 @@ fn draw_stick_column(ctx: &mut UiCtx<'_, '_>, state: &AppState, area: Rect) {
     let note_y = area.y + (card_h + gap) * 2 + 8;
     ctx.canvas.draw_text(
         Rect::new(area.x + 4, note_y, area.w - 8, 24),
-        "Perubahan tersimpan otomatis.",
+        "Changes are saved automatically.",
         12,
         false,
         theme::ON_SURFACE_MUTED,

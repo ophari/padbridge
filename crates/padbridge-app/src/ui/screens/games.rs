@@ -70,8 +70,8 @@ pub fn draw(ctx: &mut UiCtx<'_, '_>, state: &AppState) {
         x,
         y,
         cw - 320,
-        "Daftar Game",
-        "Game lo otomatis kedetek, tinggal main.",
+        "Games",
+        "Your games are detected automatically — just launch and play.",
     );
 
     let aa_card = Rect::new(x + cw - 308, y, 308, 50);
@@ -95,7 +95,7 @@ pub fn draw(ctx: &mut UiCtx<'_, '_>, state: &AppState) {
     if state.show_games_alert {
         ctx.alert_bar(
             Rect::new(x, cur_y, cw, 38),
-            "Game online ber-anti-cheat jangan diaktifin, bisa kena ban.",
+            "Do not enable online games with anti-cheat — you could be banned.",
             BadgeStyle::Warning,
             Some(UiAction::DismissGamesAlert),
         );
@@ -104,7 +104,7 @@ pub fn draw(ctx: &mut UiCtx<'_, '_>, state: &AppState) {
 
     let rows = build_unified_games(state);
 
-    ctx.section_header(x, cur_y + 4, "Game Terdeteksi", Some(rows.len()));
+    ctx.section_header(x, cur_y + 4, "Detected Games", Some(rows.len()));
     if !state.last_active_exe.is_empty() {
         let active_txt = format!("Active now: {}", state.last_active_exe);
         ctx.canvas.draw_mono_text(
@@ -132,7 +132,7 @@ pub fn draw(ctx: &mut UiCtx<'_, '_>, state: &AppState) {
         ctx.surface_card(empty);
         ctx.canvas.draw_text(
             Rect::new(empty.x + 24, empty.y + 28, empty.w - 48, 24),
-            "Belum ada game di daftar",
+            "No games in list yet",
             15,
             true,
             theme::ON_SURFACE,
@@ -140,7 +140,7 @@ pub fn draw(ctx: &mut UiCtx<'_, '_>, state: &AppState) {
         );
         ctx.canvas.draw_text(
             Rect::new(empty.x + 24, empty.y + 58, empty.w - 48, 22),
-            "Buka game lo, nanti otomatis nyambung.",
+            "Launch a game and it will connect automatically.",
             12,
             false,
             theme::ON_SURFACE_VARIANT,
@@ -222,9 +222,9 @@ fn status_badge_spec(
 ) -> (&'static str, i32, BadgeStyle) {
     match has_anticheat {
         Some(true) => ("Anti-Cheat", 96, BadgeStyle::Warning),
-        None => ("AC: Tidak diketahui", 142, BadgeStyle::Warning),
-        Some(false) if bridged => ("Aktif", 84, BadgeStyle::Success),
-        Some(false) => ("Nonaktif", 88, BadgeStyle::Neutral),
+        None => ("AC: Unknown", 108, BadgeStyle::Warning),
+        Some(false) if bridged => ("Active", 80, BadgeStyle::Success),
+        Some(false) => ("Inactive", 84, BadgeStyle::Neutral),
     }
 }
 
@@ -273,14 +273,14 @@ mod tests {
         assert_eq!(rows[1].has_anticheat, None);
         assert_eq!(
             status_badge_spec(rows[1].has_anticheat, rows[1].bridged).0,
-            "AC: Tidak diketahui"
+            "AC: Unknown"
         );
 
         assert_eq!(rows[2].exe_path, "C:\\Games\\SafeGame\\Safe.exe");
         assert_eq!(rows[2].has_anticheat, Some(false));
         assert_eq!(
             status_badge_spec(rows[2].has_anticheat, rows[2].bridged).0,
-            "Aktif"
+            "Active"
         );
     }
 }

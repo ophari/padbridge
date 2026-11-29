@@ -1,9 +1,10 @@
 use crate::raw::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, HWND, IDI_APPLICATION, LoadIconW,
-    MF_SEPARATOR, MF_STRING, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
-    NOTIFYICONDATAW, POINT, SetForegroundWindow, Shell_NotifyIconW, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-    TrackPopupMenu, UINT, WM_APP, copy_wide_fixed, to_wide_null,
+    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, GetModuleHandleW, HWND, MF_SEPARATOR,
+    MF_STRING, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
+    POINT, SetForegroundWindow, Shell_NotifyIconW, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
+    UINT, WM_APP, copy_wide_fixed, to_wide_null,
 };
+use crate::window::load_app_icon;
 
 pub(crate) const WM_TRAY_CALLBACK: UINT = WM_APP + 1;
 pub(crate) const TRAY_ICON_ID: UINT = 1;
@@ -15,8 +16,9 @@ pub enum TrayMenuItem {
 }
 
 pub(crate) fn add_tray_icon(hwnd: HWND, tooltip: &str) -> bool {
-    // SAFETY: Loads default application icon for the system tray icon.
-    let h_icon = unsafe { LoadIconW(std::ptr::null_mut(), IDI_APPLICATION) };
+    // SAFETY: `GetModuleHandleW(null)` returns the current executable module handle.
+    let h_instance = unsafe { GetModuleHandleW(std::ptr::null()) };
+    let h_icon = load_app_icon(h_instance, 16);
     let mut nid = NOTIFYICONDATAW {
         hWnd: hwnd,
         uID: TRAY_ICON_ID,

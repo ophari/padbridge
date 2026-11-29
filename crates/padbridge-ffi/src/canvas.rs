@@ -2,9 +2,10 @@ use std::marker::PhantomData;
 
 use crate::raw::{
     CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, CreateFontW, CreatePen, CreateSolidBrush,
-    DEFAULT_CHARSET, DEFAULT_PITCH, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_RIGHT,
-    DT_SINGLELINE, DT_VCENTER, DT_WORDBREAK, DeleteObject, DrawTextW, Ellipse, FW_BOLD, FW_NORMAL,
-    FW_SEMIBOLD, FillRect, GetStockObject, HDC, HGDIOBJ, LineTo, MoveToEx, NULL_BRUSH,
+    DEFAULT_CHARSET, DEFAULT_PITCH, DI_NORMAL, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX,
+    DT_RIGHT, DT_SINGLELINE, DT_VCENTER, DT_WORDBREAK, DeleteObject, DrawIconEx, DrawTextW,
+    Ellipse, FW_BOLD, FW_NORMAL, FW_SEMIBOLD, FillRect, GetModuleHandleW, GetStockObject, HDC,
+    HGDIOBJ, IDI_APP_ICON, IMAGE_ICON, LR_SHARED, LineTo, LoadImageW, MoveToEx, NULL_BRUSH,
     OUT_DEFAULT_PRECIS, POINT, PS_SOLID, Polygon, RECT, RoundRect, SelectObject, SetBkMode,
     SetTextColor, TRANSPARENT, rgb, to_wide_null,
 };
@@ -292,6 +293,39 @@ impl<'a> Canvas<'a> {
                 LineTo(hdc, x2, y2);
             }
         });
+    }
+
+    pub fn draw_app_icon(&mut self, rect: Rect) -> bool {
+        // SAFETY: `GetModuleHandleW(null)` returns the current executable module handle.
+        let h_instance = unsafe { GetModuleHandleW(std::ptr::null()) };
+        // SAFETY: Loads embedded app icon resource ID 1 with `LR_SHARED` (does not need DestroyIcon).
+        let h_icon = unsafe {
+            LoadImageW(
+                h_instance,
+                IDI_APP_ICON,
+                IMAGE_ICON,
+                rect.w,
+                rect.h,
+                LR_SHARED,
+            )
+        };
+        if h_icon.is_null() {
+            return false;
+        }
+        // SAFETY: `self.hdc` and `h_icon` are valid for `DrawIconEx`.
+        unsafe {
+            DrawIconEx(
+                self.hdc,
+                rect.x,
+                rect.y,
+                h_icon,
+                rect.w,
+                rect.h,
+                0,
+                std::ptr::null_mut(),
+                DI_NORMAL,
+            ) != 0
+        }
     }
 
     pub fn draw_text(

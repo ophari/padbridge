@@ -18,20 +18,22 @@ pub fn draw_header(ctx: &mut UiCtx<'_, '_>, state: &AppState) {
         1,
     );
 
-    // Brand mark + title + Live Input badge (left)
-    let logo_rect = Rect::new(24, 16, 32, 32);
-    ctx.canvas
-        .draw_round_rect(logo_rect, 10, Some(theme::PRIMARY), None);
+    // Brand mark + title + status badge (left)
+    let logo_rect = Rect::new(24, 14, 36, 36);
+    if !ctx.canvas.draw_app_icon(logo_rect) {
+        ctx.canvas
+            .draw_round_rect(logo_rect, 10, Some(theme::PRIMARY), None);
+        ctx.canvas.draw_text(
+            logo_rect,
+            "PB",
+            13,
+            true,
+            theme::ON_PRIMARY,
+            TextAlign::Center,
+        );
+    }
     ctx.canvas.draw_text(
-        logo_rect,
-        "PB",
-        13,
-        true,
-        theme::ON_PRIMARY,
-        TextAlign::Center,
-    );
-    ctx.canvas.draw_text(
-        Rect::new(66, 18, 96, 28),
+        Rect::new(68, 18, 96, 28),
         "PadBridge",
         17,
         true,
@@ -44,13 +46,13 @@ pub fn draw_header(ctx: &mut UiCtx<'_, '_>, state: &AppState) {
         .iter()
         .any(|d| d.status == DeviceStatus::Connected);
     let (pill_label, pill_w, pill_style) = if !state.dinput_available || !state.mapper_running {
-        ("Stik tidak terdeteksi", 148, BadgeStyle::Error)
+        ("Controller not detected", 162, BadgeStyle::Error)
     } else if has_connected {
-        ("Siap main", 92, BadgeStyle::Success)
+        ("Ready to play", 112, BadgeStyle::Success)
     } else {
-        ("Colok stik lo", 108, BadgeStyle::Neutral)
+        ("Plug in controller", 132, BadgeStyle::Neutral)
     };
-    ctx.badge_pill(Rect::new(162, 20, pill_w, 24), pill_label, pill_style, true);
+    ctx.badge_pill(Rect::new(166, 20, pill_w, 24), pill_label, pill_style, true);
 
     // Centered segmented tab navigation sized dynamically from ScreenTab::ALL
     let tab_widths: Vec<i32> = ScreenTab::ALL
@@ -111,7 +113,7 @@ pub fn draw_header(ctx: &mut UiCtx<'_, '_>, state: &AppState) {
     // Right utility action: Hide to Tray
     ctx.button(
         Rect::new(w - 134, 15, 110, 34),
-        "Sembunyikan",
+        "Hide to Tray",
         ButtonVariant::Secondary,
         UiAction::HideToTray,
     );
@@ -132,11 +134,11 @@ pub fn draw_footer(ctx: &mut UiCtx<'_, '_>, state: &AppState) {
         .any(|d| d.status == DeviceStatus::Connected);
 
     let (dot_color, left_text) = if !state.dinput_available || !state.mapper_running {
-        (theme::ERROR, "Stik tidak terdeteksi")
+        (theme::ERROR, "Controller not detected")
     } else if has_connected {
-        (theme::SUCCESS, "Siap main")
+        (theme::SUCCESS, "Ready to play")
     } else {
-        (theme::OUTLINE, "Colok stik lo")
+        (theme::OUTLINE, "Plug in your controller")
     };
     ctx.canvas
         .draw_ellipse(Rect::new(24, y + 16, 8, 8), Some(dot_color), None);

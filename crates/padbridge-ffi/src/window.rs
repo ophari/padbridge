@@ -6,11 +6,12 @@ use std::ffi::c_void;
 use crate::canvas::Canvas;
 use crate::raw::{
     CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DestroyWindow, DispatchMessageW,
-    GetMessageW, GetModuleHandleW, HBRUSH, HINSTANCE, HWND, IDC_ARROW, IDI_APPLICATION, IDOK,
-    InvalidateRect, LoadCursorW, LoadIconW, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MB_OKCANCEL,
-    MSG, MessageBoxW, RegisterClassExW, SW_HIDE, SW_RESTORE, SW_SHOW, SetForegroundWindow,
-    ShowWindow, TranslateMessage, UINT, UpdateWindow, WNDCLASSEXW, WS_CLIPCHILDREN,
-    WS_OVERLAPPEDWINDOW, WS_VISIBLE, to_wide_null,
+    GetMessageW, GetModuleHandleW, HBRUSH, HICON, HINSTANCE, HWND, IDC_ARROW, IDI_APP_ICON,
+    IDI_APPLICATION, IDOK, IMAGE_ICON, InvalidateRect, LR_SHARED, LoadCursorW, LoadIconW,
+    LoadImageW, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MB_OKCANCEL, MSG, MessageBoxW,
+    RegisterClassExW, SW_HIDE, SW_RESTORE, SW_SHOW, SetForegroundWindow, ShowWindow,
+    TranslateMessage, UINT, UpdateWindow, WNDCLASSEXW, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
+    WS_VISIBLE, to_wide_null,
 };
 use crate::tray::update_tray_tooltip;
 use crate::window::proc::wnd_proc;
@@ -179,12 +180,22 @@ pub fn run_window<H: WindowHandler>(config: WindowConfig, handler: H) -> Result<
     Ok(())
 }
 
+pub(crate) fn load_app_icon(h_instance: HINSTANCE, size: i32) -> HICON {
+    // SAFETY: Loads embedded app icon resource ID 1 with `LR_SHARED`; falls back to system default.
+    let icon = unsafe { LoadImageW(h_instance, IDI_APP_ICON, IMAGE_ICON, size, size, LR_SHARED) };
+    if !icon.is_null() {
+        return icon;
+    }
+    // SAFETY: Standard system fallback icon.
+    unsafe { LoadIconW(std::ptr::null_mut(), IDI_APPLICATION) }
+}
+
 fn register_window_class<H: WindowHandler>(
     class_name: &[u16],
     h_instance: HINSTANCE,
 ) -> Result<(), String> {
-    // SAFETY: Standard system icon and arrow cursor handles.
-    let h_icon = unsafe { LoadIconW(std::ptr::null_mut(), IDI_APPLICATION) };
+    let h_icon = load_app_icon(h_instance, 48);
+    let h_icon_sm = load_app_icon(h_instance, 16);
     // SAFETY: Standard system arrow cursor handle.
     let h_cursor = unsafe { LoadCursorW(std::ptr::null_mut(), IDC_ARROW) };
 
@@ -200,7 +211,7 @@ fn register_window_class<H: WindowHandler>(
         hbrBackground: std::ptr::null_mut() as HBRUSH,
         lpszMenuName: std::ptr::null(),
         lpszClassName: class_name.as_ptr(),
-        hIconSm: h_icon,
+        hIconSm: h_icon_sm,
     };
 
     // SAFETY: `wc` is fully initialized with valid pointers for the duration of `RegisterClassExW`.

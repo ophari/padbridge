@@ -26,10 +26,10 @@ impl ScreenTab {
 
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Devices => "Stik",
-            Self::Calibrate => "Perbaiki",
-            Self::Mapping => "Ubah Mapping",
-            Self::Games => "Game",
+            Self::Devices => "Controller",
+            Self::Calibrate => "Fix Controller",
+            Self::Mapping => "Edit Mapping",
+            Self::Games => "Games",
         }
     }
 
@@ -170,14 +170,14 @@ impl MappingTarget {
 
     pub const fn prompt_hint(self) -> &'static str {
         match self {
-            Self::LeftStickUp | Self::LeftStickY => "Push Left Stick UP (Atas)",
-            Self::LeftStickDown => "Push Left Stick DOWN (Bawah)",
-            Self::LeftStickLeft => "Push Left Stick LEFT (Kiri)",
-            Self::LeftStickRight | Self::LeftStickX => "Push Left Stick RIGHT (Kanan)",
-            Self::RightStickUp | Self::RightStickY => "Push Right Stick UP (Atas)",
-            Self::RightStickDown => "Push Right Stick DOWN (Bawah)",
-            Self::RightStickLeft => "Push Right Stick LEFT (Kiri)",
-            Self::RightStickRight | Self::RightStickX => "Push Right Stick RIGHT (Kanan)",
+            Self::LeftStickUp | Self::LeftStickY => "Push Left Stick UP",
+            Self::LeftStickDown => "Push Left Stick DOWN",
+            Self::LeftStickLeft => "Push Left Stick LEFT",
+            Self::LeftStickRight | Self::LeftStickX => "Push Left Stick RIGHT",
+            Self::RightStickUp | Self::RightStickY => "Push Right Stick UP",
+            Self::RightStickDown => "Push Right Stick DOWN",
+            Self::RightStickLeft => "Push Right Stick LEFT",
+            Self::RightStickRight | Self::RightStickX => "Push Right Stick RIGHT",
             _ => self.label(),
         }
     }
@@ -331,7 +331,7 @@ impl AppState {
             expanded_games: HashSet::new(),
             last_active_exe: String::new(),
             profiles_dir,
-            status_message: "Colok stik lo".to_string(),
+            status_message: "Plug in your controller".to_string(),
         }
     }
 
@@ -346,7 +346,7 @@ impl AppState {
         self.devices
             .get(self.selected_device)
             .map(|d| d.name.as_str())
-            .unwrap_or("Belum ada stik")
+            .unwrap_or("No controller")
     }
 }
 

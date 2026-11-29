@@ -20,7 +20,7 @@ pub fn start_single_capture(state: &mut AppState, target: MappingTarget) {
         baseline: state.raw_state.clone(),
         waiting_for_release: has_active_input(&state.raw_state, &RawInputState::default()),
     });
-    state.status_message = format!("Tekan atau gerakkan: {}...", target.prompt_hint());
+    state.status_message = format!("Press or move: {}...", target.prompt_hint());
 }
 
 pub fn start_wizard(state: &mut AppState) {
@@ -35,7 +35,7 @@ pub fn start_wizard(state: &mut AppState) {
         },
     });
     state.status_message = format!(
-        "Panduan (1/{}): {}",
+        "Guide (1/{}): {}",
         MappingTarget::WIZARD_ORDER.len(),
         first.prompt_hint()
     );
@@ -47,7 +47,7 @@ pub fn skip_wizard_step(state: &mut AppState) -> bool {
     };
     wiz.step += 1;
     if wiz.step >= MappingTarget::WIZARD_ORDER.len() {
-        state.status_message = "Panduan selesai dan tersimpan!".to_string();
+        state.status_message = "Guide complete and saved!".to_string();
         return true;
     }
     let next = MappingTarget::WIZARD_ORDER[wiz.step];
@@ -57,7 +57,7 @@ pub fn skip_wizard_step(state: &mut AppState) -> bool {
         waiting_for_release: true,
     };
     state.status_message = format!(
-        "Dilewati -> Langkah {}/{}: {}",
+        "Skipped -> Step {}/{}: {}",
         wiz.step + 1,
         MappingTarget::WIZARD_ORDER.len(),
         next.prompt_hint()
@@ -69,13 +69,13 @@ pub fn skip_wizard_step(state: &mut AppState) -> bool {
 pub fn finish_wizard(state: &mut AppState) {
     state.wizard = None;
     state.capture = None;
-    state.status_message = "Panduan selesai.".to_string();
+    state.status_message = "Guide finished.".to_string();
 }
 
 pub fn cancel_capture(state: &mut AppState) {
     state.capture = None;
     state.wizard = None;
-    state.status_message = "Pengaturan dibatalkan.".to_string();
+    state.status_message = "Mapping canceled.".to_string();
 }
 
 fn step_capture_session(
@@ -99,7 +99,7 @@ fn commit_captured_source(
 ) -> String {
     apply_binding(&mut state.profile, target, src);
     state.profile_dirty = true;
-    format!("Diatur {} -> {}", target.label(), src.describe())
+    format!("Mapped {} -> {}", target.label(), src.describe())
 }
 
 pub fn poll_capture(state: &mut AppState, raw: &RawInputState) -> CaptureOutcome {
@@ -111,7 +111,7 @@ pub fn poll_capture(state: &mut AppState, raw: &RawInputState) -> CaptureOutcome
         let bound_desc = commit_captured_source(state, wiz.capture.target, src);
         wiz.step += 1;
         if wiz.step >= MappingTarget::WIZARD_ORDER.len() {
-            state.status_message = format!("{bound_desc} · Panduan selesai!");
+            state.status_message = format!("{bound_desc} · Guide complete!");
             return CaptureOutcome::WizardFinished;
         }
         let next = MappingTarget::WIZARD_ORDER[wiz.step];
@@ -121,7 +121,7 @@ pub fn poll_capture(state: &mut AppState, raw: &RawInputState) -> CaptureOutcome
             waiting_for_release: true,
         };
         state.status_message = format!(
-            "{bound_desc} · Lanjut ({}/{}): {}",
+            "{bound_desc} · Next ({}/{}): {}",
             wiz.step + 1,
             MappingTarget::WIZARD_ORDER.len(),
             next.prompt_hint()

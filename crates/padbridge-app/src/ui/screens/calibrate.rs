@@ -16,20 +16,20 @@ pub fn draw(ctx: &mut UiCtx<'_, '_>, state: &AppState) {
         x,
         y,
         cw - 400,
-        "Perbaiki Stik",
-        "Ikuti panduan tombol di bawah, atau klik tombol di gambar stik untuk ubah satu per satu.",
+        "Fix Controller",
+        "Follow the button guide below, or click any button on the controller to remap it.",
     );
 
     ctx.button(
         Rect::new(x + cw - 388, y + 8, 96, 36),
-        "Kembali",
+        "Back",
         ButtonVariant::Secondary,
         UiAction::SelectTab(ScreenTab::Devices),
     );
 
     ctx.button(
         Rect::new(x + cw - 282, y + 8, 134, 36),
-        "Ubah Mapping",
+        "Edit Mapping",
         ButtonVariant::Secondary,
         UiAction::SelectTab(ScreenTab::Mapping),
     );
@@ -37,14 +37,14 @@ pub fn draw(ctx: &mut UiCtx<'_, '_>, state: &AppState) {
     if state.wizard.is_some() {
         ctx.button(
             Rect::new(x + cw - 138, y + 8, 138, 36),
-            "Selesai",
+            "Done",
             ButtonVariant::Warning,
             UiAction::WizardFinish,
         );
     } else {
         ctx.button(
             Rect::new(x + cw - 138, y + 8, 138, 36),
-            "Mulai Panduan",
+            "Start Guide",
             ButtonVariant::Primary,
             UiAction::StartWizard,
         );
@@ -55,14 +55,14 @@ pub fn draw(ctx: &mut UiCtx<'_, '_>, state: &AppState) {
         let banner = Rect::new(x, canvas_y, cw, 44);
         let msg = if wiz.capture.waiting_for_release {
             format!(
-                "Langkah {}/{}: Lepas stik & tombol dulu, lalu {}...",
+                "Step {}/{}: Release sticks & buttons first, then {}...",
                 wiz.step + 1,
                 MappingTarget::WIZARD_ORDER.len(),
                 wiz.capture.target.prompt_hint()
             )
         } else {
             format!(
-                "Langkah {}/{}: Tekan / gerakkan {} di stik lo sekarang!",
+                "Step {}/{}: Press or move {} on your controller now!",
                 wiz.step + 1,
                 MappingTarget::WIZARD_ORDER.len(),
                 wiz.capture.target.prompt_hint()
@@ -71,13 +71,13 @@ pub fn draw(ctx: &mut UiCtx<'_, '_>, state: &AppState) {
         ctx.alert_bar(banner, &msg, BadgeStyle::Warning, None);
         ctx.button(
             Rect::new(banner.x + banner.w - 188, banner.y + 7, 86, 30),
-            "Lewati",
+            "Skip",
             ButtonVariant::Secondary,
             UiAction::WizardSkip,
         );
         ctx.button(
             Rect::new(banner.x + banner.w - 94, banner.y + 7, 84, 30),
-            "Selesai",
+            "Done",
             ButtonVariant::Primary,
             UiAction::WizardFinish,
         );
@@ -85,7 +85,7 @@ pub fn draw(ctx: &mut UiCtx<'_, '_>, state: &AppState) {
     } else if let Some(cap) = &state.capture {
         let banner = Rect::new(x, canvas_y, cw, 42);
         let msg = format!(
-            "Mengatur {} — tekan / gerakkan {} di stik lo...",
+            "Mapping {} — press or move {} on your controller...",
             cap.target.label(),
             cap.target.prompt_hint()
         );

@@ -20,25 +20,28 @@ pub fn draw(ctx: &mut UiCtx<'_, '_>, state: &AppState) {
         .count();
 
     let (title, subtitle) = if connected_count > 0 {
-        ("Stik Terhubung", "Stik lo terhubung, siap main.")
+        (
+            "Controller Connected",
+            "Your controller is connected and ready to play.",
+        )
     } else {
         (
-            "Colok Stik Lo",
-            "Sambungkan stik USB, nanti langsung kedetek.",
+            "Plug In Your Controller",
+            "Connect a USB controller and it will be detected automatically.",
         )
     };
 
     ctx.page_header(x, y, cw - 340, title, subtitle);
 
     ctx.button(
-        Rect::new(x + cw - 332, y + 8, 128, 36),
-        "Cari Ulang",
+        Rect::new(x + cw - 328, y + 8, 124, 36),
+        "Scan Again",
         ButtonVariant::Secondary,
         UiAction::RefreshDevices,
     );
     ctx.button(
         Rect::new(x + cw - 194, y + 8, 194, 36),
-        "Stik ngaco? Perbaiki",
+        "Controls off? Fix it",
         ButtonVariant::Primary,
         UiAction::StartWizard,
     );
@@ -46,7 +49,7 @@ pub fn draw(ctx: &mut UiCtx<'_, '_>, state: &AppState) {
     draw_status_banner(ctx, state, connected_count, x, y + 58, cw);
 
     let list_hdr_y = y + 122;
-    ctx.section_header(x, list_hdr_y, "Daftar Stik", Some(state.devices.len()));
+    ctx.section_header(x, list_hdr_y, "Controllers", Some(state.devices.len()));
     let after_list_y = draw_device_list(ctx, state, x, list_hdr_y + 30, cw);
 
     // Live interactive gamepad preview right on the main screen so users can test buttons immediately
@@ -70,17 +73,17 @@ fn draw_status_banner(
     ctx.surface_card(banner);
 
     let (headline, badge_label, badge_style) = if !state.dinput_available {
-        ("Stik tidak terdeteksi", "Kendala", BadgeStyle::Error)
+        ("Controller not detected", "Issue", BadgeStyle::Error)
     } else if connected_count > 0 {
         (
-            "Stik terhubung — siap main",
-            "Siap Main",
+            "Controller connected — ready to play",
+            "Ready",
             BadgeStyle::Success,
         )
     } else {
         (
-            "Colok stik lo untuk mulai main",
-            "Menunggu",
+            "Plug in your controller to start playing",
+            "Waiting",
             BadgeStyle::Neutral,
         )
     };
@@ -107,7 +110,7 @@ fn draw_device_list(ctx: &mut UiCtx<'_, '_>, state: &AppState, x: i32, y: i32, c
         ctx.surface_card(empty);
         ctx.canvas.draw_text(
             Rect::new(empty.x + 24, empty.y + 30, empty.w - 48, 26),
-            "Belum ada stik yang terpasang",
+            "No controllers connected yet",
             16,
             true,
             theme::ON_SURFACE,
@@ -115,7 +118,7 @@ fn draw_device_list(ctx: &mut UiCtx<'_, '_>, state: &AppState, x: i32, y: i32, c
         );
         ctx.canvas.draw_text(
             Rect::new(empty.x + 24, empty.y + 62, empty.w - 48, 22),
-            "Colok stik USB ke komputer, lalu klik Cari Ulang bila belum muncul.",
+            "Plug a USB controller into your PC, then click Scan Again if it does not appear.",
             13,
             false,
             theme::ON_SURFACE_VARIANT,
@@ -190,9 +193,9 @@ fn draw_device_card(
     );
 
     let sub_text = if connected {
-        format!("Player {} · Pencet tombol untuk tes di bawah", idx + 1)
+        format!("Player {} · Press any button to test below", idx + 1)
     } else {
-        "Terlepas — colok kembali untuk menyambung".to_string()
+        "Disconnected — plug back in to reconnect".to_string()
     };
     ctx.canvas.draw_text(
         Rect::new(
@@ -208,18 +211,18 @@ fn draw_device_card(
         TextAlign::Left,
     );
 
-    let (status_label, status_style) = if connected {
-        ("Terhubung", BadgeStyle::Success)
+    let (status_label, status_w, status_style) = if connected {
+        ("Connected", 98, BadgeStyle::Success)
     } else {
-        ("Terlepas", BadgeStyle::Neutral)
+        ("Disconnected", 112, BadgeStyle::Neutral)
     };
     let status_x = if connected {
         card.x + card.w - 196
     } else {
-        card.x + card.w - 110
+        card.x + card.w - 124
     };
     ctx.badge_pill(
-        Rect::new(status_x, card.y + 19, 98, 24),
+        Rect::new(status_x, card.y + 19, status_w, 24),
         status_label,
         status_style,
         true,

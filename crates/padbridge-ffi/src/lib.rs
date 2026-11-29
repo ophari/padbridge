@@ -20,3 +20,9 @@ pub use dinput::{
 };
 pub use shm::{SharedXInputMemory, current_process_id, tick_count_ms};
 pub use window::{AppEvent, TrayMenuItem, WindowConfig, WindowHandle, WindowHandler, run_window};
+
+/// Attaches to the parent process's console when a GUI-subsystem binary is invoked with CLI arguments.
+pub fn attach_parent_console() -> bool {
+    // SAFETY: `AttachConsole(ATTACH_PARENT_PROCESS)` is a standard Win32 call that safely returns 0 if no parent console exists.
+    unsafe { raw::AttachConsole(raw::ATTACH_PARENT_PROCESS) != 0 }
+}

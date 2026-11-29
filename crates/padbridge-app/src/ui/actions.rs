@@ -142,16 +142,16 @@ fn select_device_action(state: &mut AppState, rt: &mut RuntimeHandle, idx: usize
         state.selected_device = idx;
         let note = load_profile_for_selected_device(state, rt);
         state.status_message =
-            note.unwrap_or_else(|| format!("Stik dipilih: {}", state.active_device_name()));
+            note.unwrap_or_else(|| format!("Selected controller: {}", state.active_device_name()));
     }
 }
 
 fn toggle_device_slot_action(state: &mut AppState, idx: usize) {
     if !state.disabled_slots.remove(&idx) {
         state.disabled_slots.insert(idx);
-        state.status_message = format!("Player {} dijeda", idx + 1);
+        state.status_message = format!("Player {} paused", idx + 1);
     } else {
-        state.status_message = format!("Player {} aktif", idx + 1);
+        state.status_message = format!("Player {} active", idx + 1);
     }
 }
 
@@ -161,16 +161,16 @@ fn handle_profile_action(state: &mut AppState, rt: &mut RuntimeHandle, action: U
             apply_stick_adjustment(state, rt, left, param, delta);
         }
         UiAction::SaveProfile => match persist_and_sync_profile(state, rt) {
-            Ok(_) => state.status_message = "Pengaturan stik tersimpan.".to_string(),
+            Ok(_) => state.status_message = "Controller settings saved.".to_string(),
             Err(err) => {
                 logger::log_error(&format!("Save profile error: {err}"));
-                state.status_message = "Gagal menyimpan pengaturan stik.".to_string();
+                state.status_message = "Failed to save controller settings.".to_string();
             }
         },
         UiAction::ReloadProfile => {
             let note = load_profile_for_selected_device(state, rt);
             state.status_message =
-                note.unwrap_or_else(|| "Pengaturan stik dimuat ulang.".to_string());
+                note.unwrap_or_else(|| "Controller settings reloaded.".to_string());
         }
         UiAction::ResetProfile => {
             state.profile = state
@@ -181,8 +181,8 @@ fn handle_profile_action(state: &mut AppState, rt: &mut RuntimeHandle, action: U
             persist_profile_with_status(
                 state,
                 rt,
-                Some("Pengaturan stik dikembalikan ke awal."),
-                "Gagal menyimpan pengaturan",
+                Some("Controller settings reset to defaults."),
+                "Failed to save settings",
             );
         }
         _ => {}
@@ -199,7 +199,7 @@ pub fn handle_action(
         UiAction::SelectTab(tab) => state.tab = tab,
         UiAction::HideToTray => {
             window.hide();
-            state.status_message = "Disembunyikan ke tray".to_string();
+            state.status_message = "Hidden to tray".to_string();
         }
         UiAction::RefreshDevices => refresh_devices(state, rt, window),
         UiAction::SelectDevice(idx) => select_device_action(state, rt, idx),
@@ -216,8 +216,8 @@ pub fn handle_action(
                 persist_profile_with_status(
                     state,
                     rt,
-                    Some("Panduan selesai dan tersimpan."),
-                    "Panduan selesai, tetapi gagal menyimpan",
+                    Some("Guide complete and saved."),
+                    "Guide complete, but save failed",
                 );
             }
         }
@@ -226,8 +226,8 @@ pub fn handle_action(
             persist_profile_with_status(
                 state,
                 rt,
-                Some("Panduan selesai dan tersimpan."),
-                "Panduan selesai, tetapi gagal menyimpan",
+                Some("Guide complete and saved."),
+                "Guide complete, but save failed",
             );
         }
         UiAction::BeginCapture(target) => capture::start_single_capture(state, target),
@@ -241,9 +241,9 @@ pub fn handle_action(
         UiAction::ToggleAutoAttach => {
             state.auto_attach = !state.auto_attach;
             state.status_message = if state.auto_attach {
-                "Sambung otomatis game aktif".to_string()
+                "Auto-attach games enabled".to_string()
             } else {
-                "Sambung otomatis game dijeda".to_string()
+                "Auto-attach games paused".to_string()
             };
         }
         UiAction::ToggleGameDetails(key) => {
@@ -279,16 +279,16 @@ pub fn ensure_mapper_started(state: &mut AppState, rt: &mut RuntimeHandle, windo
                 .count();
             rt.mapper = Some(svc);
             state.status_message = if connected > 0 {
-                format!("Siap main ({connected} stik terhubung)")
+                format!("Ready to play ({connected} controller(s) connected)")
             } else {
-                "Colok stik lo".to_string()
+                "Plug in your controller".to_string()
             };
-            window.set_tray_tooltip("PadBridge — Siap main");
+            window.set_tray_tooltip("PadBridge — Ready to play");
         }
         Err(err) => {
             state.mapper_running = false;
             logger::log_error(&format!("Failed to start mapper: {err}"));
-            state.status_message = "Stik tidak terdeteksi".to_string();
+            state.status_message = "Controller not detected".to_string();
         }
     }
 }
@@ -298,8 +298,8 @@ pub fn toggle_mapper(state: &mut AppState, rt: &mut RuntimeHandle, window: &Wind
         rt.stop_mapper();
         state.mapper_running = false;
         state.telemetry = MapperTelemetry::default();
-        state.status_message = "PadBridge dijeda.".to_string();
-        window.set_tray_tooltip("PadBridge — Dijeda");
+        state.status_message = "PadBridge paused.".to_string();
+        window.set_tray_tooltip("PadBridge — Paused");
     } else {
         ensure_mapper_started(state, rt, window);
         let _ = load_profile_for_selected_device(state, rt);
@@ -331,9 +331,9 @@ fn refresh_devices(state: &mut AppState, rt: &mut RuntimeHandle, window: &Window
             .filter(|d| d.status == DeviceStatus::Connected)
             .count();
         state.status_message = if connected > 0 {
-            format!("Siap main ({connected} stik terhubung)")
+            format!("Ready to play ({connected} controller(s) connected)")
         } else {
-            "Colok stik lo".to_string()
+            "Plug in your controller".to_string()
         };
         return;
     }
@@ -344,14 +344,17 @@ fn refresh_devices(state: &mut AppState, rt: &mut RuntimeHandle, window: &Window
         Ok(sum) => {
             state.devices = mgr.devices();
             state.status_message = if sum.total_connected > 0 {
-                format!("Siap main ({} stik terhubung)", sum.total_connected)
+                format!(
+                    "Ready to play ({} controller(s) connected)",
+                    sum.total_connected
+                )
             } else {
-                "Colok stik lo".to_string()
+                "Plug in your controller".to_string()
             };
         }
         Err(err) => {
             logger::log_error(&format!("Device scan error: {err}"));
-            state.status_message = "Stik tidak terdeteksi".to_string();
+            state.status_message = "Controller not detected".to_string();
         }
     }
 }
@@ -370,8 +373,8 @@ fn cycle_poll_rate(state: &mut AppState, rt: &mut RuntimeHandle, window: &Window
     if let Some(mgr) = &mut rt.fallback_input {
         mgr.set_poll_rate(state.poll_rate);
     }
-    window.set_tray_tooltip("PadBridge — Siap main");
-    state.status_message = "Pengaturan stik diperbarui.".to_string();
+    window.set_tray_tooltip("PadBridge — Ready to play");
+    state.status_message = "Controller settings updated.".to_string();
 }
 
 fn zero_stick_center(state: &mut AppState, rt: &mut RuntimeHandle, window: &WindowHandle) {
@@ -403,11 +406,11 @@ fn zero_stick_center(state: &mut AppState, rt: &mut RuntimeHandle, window: &Wind
         persist_profile_with_status(
             state,
             rt,
-            Some("Posisi tengah stik disesuaikan dan tersimpan."),
-            "Posisi tengah disesuaikan, tetapi gagal menyimpan",
+            Some("Stick center adjusted and saved."),
+            "Stick center adjusted, but save failed",
         );
     } else {
-        state.status_message = "Belum ada stik yang terhubung.".to_string();
+        state.status_message = "No controller connected.".to_string();
     }
 }
 
@@ -465,7 +468,7 @@ pub fn load_profile_for_selected_device(
         String::new()
     } else {
         format!(
-            " ({} pengaturan rusak dilewati — cek log)",
+            " ({} corrupted setting(s) skipped — check log)",
             resolved.warnings.len()
         )
     };
@@ -484,7 +487,7 @@ pub fn load_profile_for_selected_device(
             svc.update_poll_rate(state.poll_rate);
             svc.update_profile(state.profile.clone());
         }
-        Some(format!("Pengaturan stik dimuat.{warn_note}"))
+        Some(format!("Controller settings loaded.{warn_note}"))
     } else {
         rt.active_profile_path = Some(state.profiles_dir.join(profile_filename_for_device(dev)));
         if let Some(svc) = &rt.mapper {
@@ -493,7 +496,7 @@ pub fn load_profile_for_selected_device(
         if warn_note.is_empty() {
             None
         } else {
-            Some(format!("Memakai pengaturan bawaan.{warn_note}"))
+            Some(format!("Using default settings.{warn_note}"))
         }
     }
 }
@@ -507,10 +510,10 @@ pub fn apply_stick_adjustment(
 ) {
     capture::adjust_stick(&mut state.profile, left, param, delta);
     match persist_and_sync_profile(state, rt) {
-        Ok(_) => state.status_message = "Pengaturan stik tersimpan otomatis.".to_string(),
+        Ok(_) => state.status_message = "Controller settings auto-saved.".to_string(),
         Err(err) => {
             logger::log_error(&format!("Auto-save stick settings failed: {err}"));
-            state.status_message = format!("Gagal menyimpan pengaturan: {err}");
+            state.status_message = format!("Failed to save settings: {err}");
         }
     }
 }

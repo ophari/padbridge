@@ -364,6 +364,11 @@ pub struct BROWSEINFOW {
 
 pub const GMEM_MOVEABLE: UINT = 0x0002;
 pub const CF_UNICODETEXT: UINT = 13;
+pub const ATTACH_PARENT_PROCESS: DWORD = u32::MAX;
+pub const IMAGE_ICON: UINT = 1;
+pub const LR_SHARED: UINT = 0x8000;
+pub const DI_NORMAL: UINT = 0x0003;
+pub const IDI_APP_ICON: *const u16 = 101usize as *const u16;
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -378,6 +383,7 @@ unsafe extern "system" {
     pub fn GetTickCount64() -> u64;
     pub fn GetLocalTime(lpSystemTime: *mut SYSTEMTIME);
     pub fn GetCurrentProcessId() -> DWORD;
+    pub fn AttachConsole(dwProcessId: DWORD) -> BOOL;
     pub fn CreateFileMappingW(
         hFile: HANDLE,
         lpFileMappingAttributes: *const c_void,
@@ -451,6 +457,25 @@ unsafe extern "system" {
     pub fn SetForegroundWindow(hWnd: HWND) -> BOOL;
     pub fn LoadCursorW(hInstance: HINSTANCE, lpCursorName: *const u16) -> HCURSOR;
     pub fn LoadIconW(hInstance: HINSTANCE, lpIconName: *const u16) -> HICON;
+    pub fn LoadImageW(
+        hInst: HINSTANCE,
+        name: *const u16,
+        type_: UINT,
+        cx: i32,
+        cy: i32,
+        fuLoad: UINT,
+    ) -> HANDLE;
+    pub fn DrawIconEx(
+        hdc: HDC,
+        xLeft: i32,
+        yTop: i32,
+        hIcon: HICON,
+        cxWidth: i32,
+        cyWidth: i32,
+        istepIfAniCur: UINT,
+        hbrFlickerFreeDraw: HBRUSH,
+        diFlags: UINT,
+    ) -> BOOL;
     pub fn MessageBoxW(hWnd: HWND, lpText: *const u16, lpCaption: *const u16, uType: UINT) -> i32;
     pub fn SetTimer(
         hWnd: HWND,
