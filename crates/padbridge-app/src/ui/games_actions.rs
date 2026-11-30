@@ -157,6 +157,36 @@ pub fn disable_all_games(state: &mut AppState, rt: &RuntimeHandle) {
     };
 }
 
+/// Removes all installed PadBridge files from game folders when `padbridge.exe` exits so no
+/// third-party DLLs remain on disk while PadBridge is closed.
+pub fn cleanup_all_installed_games(state: &mut AppState, rt: &RuntimeHandle) {
+    let current = load_games_list(&rt.games_list_path)
+        .ok()
+        .filter(|list| !list.is_empty())
+        .unwrap_or_else(|| state.installed_games.clone());
+    if current.is_empty() {
+        return;
+    }
+    let mut removed = 0usize;
+    let mut failed = 0usize;
+    for entry in &current {
+        match uninstall_from_game_folder(entry, &rt.games_list_path) {
+            Ok(_) => removed += 1,
+            Err(err) => {
+                failed += 1;
+                logger::log_error(&format!(
+                    "Exit cleanup failed for '{}' (is the game still running?): {err}",
+                    entry.name
+                ));
+            }
+        }
+    }
+    state.installed_games = load_games_list(&rt.games_list_path).unwrap_or_default();
+    logger::log_info(&format!(
+        "Exit cleanup finished: {removed} game(s) cleaned, {failed} locked/failed."
+    ));
+}
+
 pub fn open_game_folder(state: &mut AppState, folder: &str) {
     if open_folder_in_explorer(Path::new(folder)) {
         state.status_message = format!("Opened folder: {folder}");
@@ -354,6 +384,49 @@ mod tests {
         assert!(state.installed_games.is_empty());
         assert!(!dll.exists());
         assert!(state.status_message.contains("1 game"));
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn cleanup_all_installed_games_removes_proxy_files_on_exit() {
+        let base = std::env::temp_dir().join(format!(
+            "padbridge_games_actions_exit_cleanup_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&base);
+        let game_dir = base.join("OfflineGame");
+        fs::create_dir_all(&game_dir).unwrap();
+        let dll = game_dir.join("xinput1_3.dll");
+        let cfg = game_dir.join("padbridge.padbridge");
+        fs::write(&dll, b"proxy").unwrap();
+        fs::write(&cfg, b"cfg").unwrap();
+
+        let entry = GameEntry {
+            name: "OfflineGame".to_string(),
+            folder_path: game_dir.to_string_lossy().to_string(),
+            exe_path: None,
+            arch: "x64".to_string(),
+            dll_name: "xinput1_3.dll".to_string(),
+            installed_date: "2026-11-30".to_string(),
+            installed_files: vec![
+                "xinput1_3.dll".to_string(),
+                "padbridge.padbridge".to_string(),
+            ],
+            has_anticheat: Some(false),
+        };
+        let games_list = base.join("games.list");
+        save_games_list(&games_list, std::slice::from_ref(&entry)).unwrap();
+
+        let mut state = AppState::new(base.join("profiles"), base.join("padbridge.log"));
+        state.installed_games = vec![entry];
+        let mut rt = RuntimeHandle::new();
+        rt.games_list_path = games_list;
+
+        cleanup_all_installed_games(&mut state, &rt);
+        assert!(state.installed_games.is_empty());
+        assert!(!dll.exists());
+        assert!(!cfg.exists());
 
         let _ = fs::remove_dir_all(&base);
     }

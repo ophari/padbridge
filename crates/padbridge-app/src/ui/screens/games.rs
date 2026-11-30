@@ -71,7 +71,7 @@ pub fn draw(ctx: &mut UiCtx<'_, '_>, state: &AppState) {
         y,
         cw - 320,
         "Games",
-        "Your games are detected automatically — just launch and play.",
+        "Enable a game below to play. All files are removed when you close PadBridge.",
     );
 
     let aa_card = Rect::new(x + cw - 308, y, 308, 50);
@@ -140,7 +140,7 @@ pub fn draw(ctx: &mut UiCtx<'_, '_>, state: &AppState) {
         );
         ctx.canvas.draw_text(
             Rect::new(empty.x + 24, empty.y + 58, empty.w - 48, 22),
-            "Launch a game and it will connect automatically.",
+            "Click + Add Custom .exe to pick a game, or toggle a detected game above.",
             12,
             false,
             theme::ON_SURFACE_VARIANT,

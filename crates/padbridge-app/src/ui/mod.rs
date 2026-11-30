@@ -74,11 +74,16 @@ impl PadBridgeApp {
             .find(|(rect, _)| rect.contains(x, y))
             .map(|(_, action)| action.clone())
     }
+
+    fn shutdown(&mut self) {
+        self.rt.stop_mapper();
+        games_actions::cleanup_all_installed_games(&mut self.state, &self.rt);
+    }
 }
 
 impl Drop for PadBridgeApp {
     fn drop(&mut self) {
-        self.rt.stop_mapper();
+        self.shutdown();
     }
 }
 
@@ -138,13 +143,13 @@ impl WindowHandler for PadBridgeApp {
                     window.invalidate();
                 }
                 TRAY_CMD_QUIT => {
-                    self.rt.stop_mapper();
+                    self.shutdown();
                     window.quit();
                 }
                 _ => {}
             },
             AppEvent::CloseRequested => {
-                self.rt.stop_mapper();
+                self.shutdown();
                 window.quit();
             }
         }

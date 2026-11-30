@@ -8,6 +8,4 @@ license.workspace = true
 crate-type = ["cdylib"]
 
 [dependencies]
-padbridge-core = { path = "../padbridge-core" }
-padbridge-ffi = { path = "../padbridge-ffi" }
 padbridge-xinput = { path = "../padbridge-xinput" }

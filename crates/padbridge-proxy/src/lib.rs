@@ -1,7 +1,6 @@
 mod exports;
 mod forward;
 mod raw;
-mod standalone;
 mod state;
 
 use std::ffi::c_void;

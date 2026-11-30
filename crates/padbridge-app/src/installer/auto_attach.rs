@@ -11,8 +11,21 @@ const ANTICHEAT_MARKERS: &[&str] = &[
     "battleye",
     "eaanticheat",
     "vanguard",
+    "vgk",
+    "vgc",
     "xigncode",
     "gameguard",
+    "nprotect",
+    "ricochet",
+    "faceit",
+    "mhyprot",
+    "hoyokprotect",
+    "neac",
+    "ace-base",
+    "anticheat",
+    "wellbia",
+    "equ8",
+    "punkbuster",
 ];
 
 const IGNORED_EXES: &[&str] = &[
@@ -25,6 +38,20 @@ const IGNORED_EXES: &[&str] = &[
     "eabackgroundservice.exe",
     "origin.exe",
     "galaxyclient.exe",
+    "riotclientservices.exe",
+    "riotclientux.exe",
+    "battlenet.exe",
+    "ubisoftconnect.exe",
+    "upc.exe",
+    "rockstarlauncher.exe",
+    "socialclubhelper.exe",
+    "hoyolauncher.exe",
+    "spotify.exe",
+    "telegram.exe",
+    "slack.exe",
+    "whatsapp.exe",
+    "teams.exe",
+    "zoom.exe",
     "chrome.exe",
     "msedge.exe",
     "firefox.exe",
@@ -93,7 +120,9 @@ pub fn is_auto_attachable_game_exe(exe_path: &Path, own_pid: u32, fg_pid: u32) -
 fn is_excluded_system_path(full_lower: &str) -> bool {
     full_lower.contains("\\windows\\")
         || full_lower.contains("\\windowsapps\\")
-        || full_lower.contains("\\appdata\\local\\programs\\")
+        || full_lower.contains("\\appdata\\")
+        || full_lower.contains("\\programdata\\")
+        || full_lower.contains("\\common files\\")
         || full_lower.contains("\\microsoft\\")
         || full_lower.contains("\\google\\chrome\\")
 }
@@ -135,7 +164,6 @@ fn has_game_engine_sibling_files(folder: &Path) -> bool {
             || n.starts_with("amd_ags_")
             || n.starts_with("nvngx_")
             || n.starts_with("engine.render.")
-            || n == "d3dcompiler_47.dll"
         {
             return true;
         }

@@ -156,3 +156,31 @@ fn release_dist_dir_uses_cargo_pkg_version() {
         format!("padbridge-v{}", env!("CARGO_PKG_VERSION"))
     );
 }
+
+#[test]
+fn auto_attach_rejects_desktop_apps_with_d3dcompiler_and_appdata_paths() {
+    let root = std::env::temp_dir().join(format!("padbridge_aa_reject_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+
+    let appdata_dir = root.join("AppData").join("Roaming").join("SomePlayer");
+    fs::create_dir_all(&appdata_dir).unwrap();
+    let app_exe = appdata_dir.join("player.exe");
+    fs::write(&app_exe, synthetic_pe(0x8664)).unwrap();
+    fs::write(appdata_dir.join("d3dcompiler_47.dll"), b"dx").unwrap();
+    assert!(!crate::installer::is_auto_attachable_game_exe(
+        &app_exe, 1, 2
+    ));
+
+    let electron_dir = root.join("MyElectronApp");
+    fs::create_dir_all(&electron_dir).unwrap();
+    let electron_exe = electron_dir.join("MyApp.exe");
+    fs::write(&electron_exe, synthetic_pe(0x8664)).unwrap();
+    fs::write(electron_dir.join("d3dcompiler_47.dll"), b"dx").unwrap();
+    assert!(!crate::installer::is_auto_attachable_game_exe(
+        &electron_exe,
+        1,
+        2
+    ));
+
+    let _ = fs::remove_dir_all(&root);
+}

@@ -8,7 +8,6 @@ use crate::raw::{
     XBOX360_PID, XBOX360_REV, XBOX360_VID, XINPUT_FLAG_GAMEPAD, XInputBatteryInformation,
     XInputCapabilities, XInputCapabilitiesEx, XUSER_MAX_COUNT,
 };
-use crate::standalone;
 use crate::state::{
     build_capabilities, now_ms, query_slot_connection, read_state_common, self_hmodule,
     set_xinput_enabled, try_get_shm,
@@ -34,10 +33,8 @@ pub unsafe extern "system" fn XInputGetStateEx(user_index: u32, state: *mut XInp
 ///
 /// `vibration` must be either null or point to a valid readable `XInputVibration`.
 ///
-/// Note on standalone fallback mode: when `padbridge.exe` is not running and a standalone
-/// DirectInput slot is active, this returns `ERROR_SUCCESS` even though rumble output is
-/// silently dropped (standalone fallback reports `supports_ff = false` and does not create
-/// DirectInput force-feedback effects).
+/// Only active while `padbridge.exe` is running; returns `ERROR_DEVICE_NOT_CONNECTED` once
+/// `padbridge.exe` stops or exits.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn XInputSetState(
     user_index: u32,
@@ -59,12 +56,6 @@ pub unsafe extern "system" fn XInputSetState(
         }
         shm.touch_proxy_heartbeat(user_index as usize, now);
         shm.write_rumble(user_index as usize, vib, now);
-        return ERROR_SUCCESS;
-    }
-
-    if standalone::has_standalone_slot(self_hmodule(), user_index as usize) {
-        // Standalone mode has no FF pipeline; acknowledge call cleanly so games do not treat
-        // rumble writes as a disconnected controller.
         return ERROR_SUCCESS;
     }
 

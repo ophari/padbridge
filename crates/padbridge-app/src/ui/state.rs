@@ -324,7 +324,7 @@ impl AppState {
             mapping_page: 0,
             capture: None,
             wizard: None,
-            auto_attach: true,
+            auto_attach: false,
             show_games_alert: true,
             discovered_games: Vec::new(),
             installed_games: Vec::new(),

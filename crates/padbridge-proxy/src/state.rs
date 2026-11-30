@@ -13,7 +13,6 @@ use crate::raw::{
     XINPUT_DEVSUBTYPE_GAMEPAD, XINPUT_DEVTYPE_GAMEPAD, XInputCapabilities, XUSER_MAX_COUNT,
     to_wide_null,
 };
-use crate::standalone;
 
 const GUIDE_MASK: u16 = 0x0400;
 
@@ -143,9 +142,6 @@ pub(crate) fn query_slot_connection(user_index: u32, now: u64) -> Option<bool> {
         }
         return None;
     }
-    if standalone::has_standalone_slot(self_hmodule(), user_index as usize) {
-        return Some(false);
-    }
     None
 }
 
@@ -207,19 +203,6 @@ pub(crate) fn read_state_common(
         return ERROR_SUCCESS;
     }
 
-    // Fallback standalone mode when mapper process is not running (FR-OUT-6).
-    if let Some(mut st) = standalone::read_standalone_slot(self_hmodule(), user_index as usize) {
-        if !enabled {
-            st.gamepad = XInputGamepad::default();
-        } else if !include_guide {
-            st.gamepad.w_buttons &= !GUIDE_MASK;
-        }
-        // SAFETY: Caller passed a non-null writable `*mut XInputState`.
-        unsafe {
-            state.write(st);
-        }
-        return ERROR_SUCCESS;
-    }
-
+    // Only emulate while `padbridge.exe` is actively running; never run standalone when closed.
     ERROR_DEVICE_NOT_CONNECTED
 }
