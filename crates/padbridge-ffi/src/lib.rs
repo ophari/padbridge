@@ -18,8 +18,12 @@ pub use dinput::{
     DirectInput8, DirectInputDevice, DirectInputEffect, DirectInputError, EnumeratedDevice,
     RawJoyState2, is_dinput8_available, scale_rumble_to_gain,
 };
+pub use raw::{VK_DOWN, VK_ESCAPE, VK_UP};
 pub use shm::{SharedXInputMemory, current_process_id, tick_count_ms};
-pub use window::{AppEvent, TrayMenuItem, WindowConfig, WindowHandle, WindowHandler, run_window};
+pub use window::{
+    AppEvent, SingleInstanceGuard, TrayMenuItem, WindowConfig, WindowHandle, WindowHandler,
+    acquire_single_instance, focus_existing_window, run_window,
+};
 
 /// Attaches to the parent process's console when a GUI-subsystem binary is invoked with CLI arguments.
 pub fn attach_parent_console() -> bool {

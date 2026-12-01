@@ -55,12 +55,19 @@ impl RuntimeHandle {
 
 pub fn init_runtime(state: &mut AppState, rt: &mut RuntimeHandle, window: &WindowHandle) {
     state.installed_games = load_games_list(&rt.games_list_path).unwrap_or_default();
+    let stale_cleanup = games_actions::cleanup_all_installed_games(state, rt);
     state.discovered_games = discover_installed_games();
     games_actions::seed_initial_pids(rt);
     ensure_mapper_started(state, rt, window);
     sync_devices_from_runtime(state, rt);
     let _ = load_profile_for_selected_device(state, rt);
     auto_center_new_devices(state, rt);
+    if stale_cleanup.removed > 0 {
+        state.status_message = format!(
+            "Cleaned leftover files from {} previous game(s).",
+            stale_cleanup.removed
+        );
+    }
 }
 
 pub fn tick_runtime(state: &mut AppState, rt: &mut RuntimeHandle, window: &WindowHandle) -> bool {
@@ -253,6 +260,7 @@ pub fn handle_action(
         }
         UiAction::RescanGames => games_actions::rescan_games(state, rt),
         UiAction::AddCustomGame => games_actions::add_custom_game(state, rt, window),
+        UiAction::ScrollGames(delta) => games_actions::scroll_games(state, delta),
         UiAction::EnableAllGames => games_actions::enable_all_games(state, rt),
         UiAction::DisableAllGames => games_actions::disable_all_games(state, rt),
         UiAction::ToggleGameByKey(key) => games_actions::toggle_game_by_key(state, rt, &key),

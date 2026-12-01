@@ -22,11 +22,24 @@ pub fn seed_initial_pids(rt: &mut RuntimeHandle) {
 pub fn rescan_games(state: &mut AppState, rt: &RuntimeHandle) {
     state.installed_games = load_games_list(&rt.games_list_path).unwrap_or_default();
     state.discovered_games = discover_installed_games();
+    state.games_scroll = 0;
     state.status_message = format!(
         "Found {} games ({} active).",
         state.discovered_games.len(),
         state.installed_games.len()
     );
+}
+
+pub fn scroll_games(state: &mut AppState, delta: i32) {
+    let total = build_unified_games(state).len();
+    let max_scroll = total.saturating_sub(1);
+    if delta < 0 {
+        state.games_scroll = state
+            .games_scroll
+            .saturating_sub(delta.unsigned_abs() as usize);
+    } else if delta > 0 {
+        state.games_scroll = (state.games_scroll + delta as usize).min(max_scroll);
+    }
 }
 
 pub fn add_custom_game(state: &mut AppState, rt: &RuntimeHandle, window: &WindowHandle) {
@@ -157,25 +170,30 @@ pub fn disable_all_games(state: &mut AppState, rt: &RuntimeHandle) {
     };
 }
 
-/// Removes all installed PadBridge files from game folders when `padbridge.exe` exits so no
-/// third-party DLLs remain on disk while PadBridge is closed.
-pub fn cleanup_all_installed_games(state: &mut AppState, rt: &RuntimeHandle) {
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CleanupReport {
+    pub removed: usize,
+    pub locked_games: Vec<String>,
+}
+
+/// Removes all installed PadBridge files from game folders (used on exit and stale-session startup recovery)
+/// so no third-party DLLs remain on disk while PadBridge is closed.
+pub fn cleanup_all_installed_games(state: &mut AppState, rt: &RuntimeHandle) -> CleanupReport {
     let current = load_games_list(&rt.games_list_path)
         .ok()
         .filter(|list| !list.is_empty())
         .unwrap_or_else(|| state.installed_games.clone());
     if current.is_empty() {
-        return;
+        return CleanupReport::default();
     }
-    let mut removed = 0usize;
-    let mut failed = 0usize;
+    let mut report = CleanupReport::default();
     for entry in &current {
         match uninstall_from_game_folder(entry, &rt.games_list_path) {
-            Ok(_) => removed += 1,
+            Ok(_) => report.removed += 1,
             Err(err) => {
-                failed += 1;
+                report.locked_games.push(entry.name.clone());
                 logger::log_error(&format!(
-                    "Exit cleanup failed for '{}' (is the game still running?): {err}",
+                    "Cleanup failed for '{}' (is the game still running?): {err}",
                     entry.name
                 ));
             }
@@ -183,8 +201,11 @@ pub fn cleanup_all_installed_games(state: &mut AppState, rt: &RuntimeHandle) {
     }
     state.installed_games = load_games_list(&rt.games_list_path).unwrap_or_default();
     logger::log_info(&format!(
-        "Exit cleanup finished: {removed} game(s) cleaned, {failed} locked/failed."
+        "Cleanup finished: {} game(s) cleaned, {} locked/failed.",
+        report.removed,
+        report.locked_games.len()
     ));
+    report
 }
 
 pub fn open_game_folder(state: &mut AppState, folder: &str) {
@@ -423,10 +444,62 @@ mod tests {
         let mut rt = RuntimeHandle::new();
         rt.games_list_path = games_list;
 
-        cleanup_all_installed_games(&mut state, &rt);
+        let report = cleanup_all_installed_games(&mut state, &rt);
+        assert_eq!(report.removed, 1);
+        assert!(report.locked_games.is_empty());
         assert!(state.installed_games.is_empty());
         assert!(!dll.exists());
         assert!(!cfg.exists());
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn cleanup_reports_locked_game_names_and_cleans_after_unlock() {
+        let base = std::env::temp_dir().join(format!(
+            "padbridge_games_actions_locked_cleanup_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&base);
+        let game_dir = base.join("RunningGame");
+        fs::create_dir_all(&game_dir).unwrap();
+        let dll = game_dir.join("xinput1_4.dll");
+        fs::write(&dll, b"proxy").unwrap();
+        let lock_handle = OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&dll)
+            .unwrap();
+
+        let entry = GameEntry {
+            name: "RunningGame".to_string(),
+            folder_path: game_dir.to_string_lossy().to_string(),
+            exe_path: None,
+            arch: "x64".to_string(),
+            dll_name: "xinput1_4.dll".to_string(),
+            installed_date: "2026-12-01".to_string(),
+            installed_files: vec!["xinput1_4.dll".to_string()],
+            has_anticheat: Some(false),
+        };
+        let games_list = base.join("games.list");
+        save_games_list(&games_list, std::slice::from_ref(&entry)).unwrap();
+
+        let mut state = AppState::new(base.join("profiles"), base.join("padbridge.log"));
+        state.installed_games = vec![entry];
+        let mut rt = RuntimeHandle::new();
+        rt.games_list_path = games_list;
+
+        let first = cleanup_all_installed_games(&mut state, &rt);
+        assert_eq!(first.removed, 0);
+        assert_eq!(first.locked_games, vec!["RunningGame".to_string()]);
+        assert_eq!(state.installed_games.len(), 1);
+
+        drop(lock_handle);
+        let second = cleanup_all_installed_games(&mut state, &rt);
+        assert_eq!(second.removed, 1);
+        assert!(second.locked_games.is_empty());
+        assert!(state.installed_games.is_empty());
+        assert!(!dll.exists());
 
         let _ = fs::remove_dir_all(&base);
     }

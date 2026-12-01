@@ -5,8 +5,9 @@ use std::ffi::c_void;
 
 use crate::canvas::Canvas;
 use crate::raw::{
-    CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DestroyWindow, DispatchMessageW,
-    GetMessageW, GetModuleHandleW, HBRUSH, HICON, HINSTANCE, HWND, IDC_ARROW, IDI_APP_ICON,
+    CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CloseHandle, CreateMutexW, CreateWindowExW,
+    DestroyWindow, DispatchMessageW, ERROR_ALREADY_EXISTS, FindWindowW, GetLastError, GetMessageW,
+    GetModuleHandleW, HANDLE, HBRUSH, HICON, HINSTANCE, HWND, IDC_ARROW, IDI_APP_ICON,
     IDI_APPLICATION, IDOK, IMAGE_ICON, InvalidateRect, LR_SHARED, LoadCursorW, LoadIconW,
     LoadImageW, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MB_OKCANCEL, MSG, MessageBoxW,
     RegisterClassExW, SW_HIDE, SW_RESTORE, SW_SHOW, SetForegroundWindow, ShowWindow,
@@ -21,6 +22,58 @@ pub use crate::tray::TrayMenuItem;
 pub(super) const TIMER_ID: usize = 1;
 const WINDOW_CLASS_NAME: &str = "PadBridgeWindowClass";
 
+/// Holds a named Win32 mutex for the lifetime of the GUI process to enforce single-instance launch.
+pub struct SingleInstanceGuard {
+    handle: HANDLE,
+}
+
+impl Drop for SingleInstanceGuard {
+    fn drop(&mut self) {
+        if !self.handle.is_null() {
+            // SAFETY: `self.handle` was created by `CreateMutexW` and is owned exclusively by this guard.
+            unsafe {
+                CloseHandle(self.handle);
+            }
+        }
+    }
+}
+
+/// Acquires a named Win32 mutex. Returns `None` if another instance already holds it.
+pub fn acquire_single_instance(name: &str) -> Option<SingleInstanceGuard> {
+    let wide = to_wide_null(name);
+    // SAFETY: `wide` is a valid null-terminated UTF-16 string for `CreateMutexW`.
+    let handle = unsafe { CreateMutexW(std::ptr::null(), 0, wide.as_ptr()) };
+    if handle.is_null() {
+        return Some(SingleInstanceGuard { handle });
+    }
+    // SAFETY: `GetLastError` reads the thread-local Win32 error set by `CreateMutexW`.
+    if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+        // SAFETY: Closes duplicate handle before signaling that another instance exists.
+        unsafe {
+            CloseHandle(handle);
+        }
+        return None;
+    }
+    Some(SingleInstanceGuard { handle })
+}
+
+/// Finds an existing PadBridge top-level window (even if hidden in tray) and brings it to front.
+pub fn focus_existing_window() -> bool {
+    let class_name = to_wide_null(WINDOW_CLASS_NAME);
+    // SAFETY: `class_name` is a valid null-terminated UTF-16 string.
+    let hwnd = unsafe { FindWindowW(class_name.as_ptr(), std::ptr::null()) };
+    if hwnd.is_null() {
+        return false;
+    }
+    // SAFETY: `hwnd` is a valid window returned by `FindWindowW`.
+    unsafe {
+        ShowWindow(hwnd, SW_RESTORE);
+        ShowWindow(hwnd, SW_SHOW);
+        SetForegroundWindow(hwnd);
+    }
+    true
+}
+
 pub struct WindowConfig {
     pub title: String,
     pub width: i32,
@@ -34,6 +87,8 @@ pub enum AppEvent {
     Created,
     MouseDown { x: i32, y: i32 },
     MouseMove { x: i32, y: i32 },
+    MouseWheel { delta: i16 },
+    KeyDown { vk: u32 },
     Timer,
     TrayLeftClick,
     TrayRightClick,
@@ -265,5 +320,21 @@ fn run_message_pump() {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn single_instance_mutex_blocks_second_holder_until_dropped() {
+        let name = format!("Local\\PadBridgeSingleInstanceTest_{}", std::process::id());
+        let first = acquire_single_instance(&name);
+        assert!(first.is_some());
+        assert!(acquire_single_instance(&name).is_none());
+        drop(first);
+        let second = acquire_single_instance(&name);
+        assert!(second.is_some());
     }
 }

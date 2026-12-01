@@ -118,6 +118,12 @@ pub fn draw(ctx: &mut UiCtx<'_, '_>, state: &AppState) {
     }
 
     ctx.button(
+        Rect::new(x + cw - 246, cur_y, 88, 32),
+        "Rescan",
+        ButtonVariant::Secondary,
+        UiAction::RescanGames,
+    );
+    ctx.button(
         Rect::new(x + cw - 150, cur_y, 150, 32),
         "+ Add Custom .exe",
         ButtonVariant::Secondary,
@@ -150,13 +156,86 @@ pub fn draw(ctx: &mut UiCtx<'_, '_>, state: &AppState) {
     }
 
     let card_h = 68;
-    for row in &rows {
-        if cur_y + card_h > max_bottom {
-            break;
-        }
-        draw_game_card(ctx, row, Rect::new(x, cur_y, cw, card_h));
-        cur_y += card_h + 10;
+    let row_stride = card_h + 10;
+    let avail_h = (max_bottom - cur_y).max(card_h);
+    let visible_slots = ((avail_h + 10) / row_stride).max(1) as usize;
+    let (start_idx, end_idx) = visible_games_window(rows.len(), state.games_scroll, visible_slots);
+    let needs_scroll = rows.len() > visible_slots;
+    let card_w = if needs_scroll { cw - 34 } else { cw };
+
+    let list_top = cur_y;
+    for row in &rows[start_idx..end_idx] {
+        draw_game_card(ctx, row, Rect::new(x, cur_y, card_w, card_h));
+        cur_y += row_stride;
     }
+
+    if needs_scroll {
+        let list_h = ((end_idx - start_idx) as i32 * row_stride - 10).max(card_h);
+        draw_scroll_controls(
+            ctx,
+            Rect::new(x + cw - 24, list_top, 24, list_h),
+            rows.len(),
+            visible_slots,
+            start_idx,
+        );
+    }
+}
+
+pub(crate) fn visible_games_window(
+    total: usize,
+    scroll: usize,
+    visible_slots: usize,
+) -> (usize, usize) {
+    if total == 0 || visible_slots == 0 {
+        return (0, 0);
+    }
+    let max_start = total.saturating_sub(visible_slots);
+    let start = scroll.min(max_start);
+    let end = (start + visible_slots).min(total);
+    (start, end)
+}
+
+fn draw_scroll_controls(
+    ctx: &mut UiCtx<'_, '_>,
+    rail: Rect,
+    total: usize,
+    visible_slots: usize,
+    start_idx: usize,
+) {
+    let btn_h = 24;
+    ctx.button(
+        Rect::new(rail.x, rail.y, rail.w, btn_h),
+        "^",
+        ButtonVariant::Secondary,
+        UiAction::ScrollGames(-1),
+    );
+    ctx.button(
+        Rect::new(rail.x, rail.y + rail.h - btn_h, rail.w, btn_h),
+        "v",
+        ButtonVariant::Secondary,
+        UiAction::ScrollGames(1),
+    );
+
+    let track_y = rail.y + btn_h + 6;
+    let track_h = (rail.h - (btn_h + 6) * 2).max(20);
+    let track_x = rail.x + (rail.w - 6) / 2;
+    ctx.canvas.draw_round_rect(
+        Rect::new(track_x, track_y, 6, track_h),
+        3,
+        Some(theme::SURFACE_HIGH),
+        None,
+    );
+
+    let max_start = total.saturating_sub(visible_slots).max(1);
+    let thumb_h = ((track_h * visible_slots as i32) / total as i32).clamp(24, track_h);
+    let thumb_travel = (track_h - thumb_h).max(0);
+    let thumb_y = track_y + (thumb_travel * start_idx as i32) / max_start as i32;
+    ctx.canvas.draw_round_rect(
+        Rect::new(track_x, thumb_y, 6, thumb_h),
+        3,
+        Some(theme::PRIMARY),
+        None,
+    );
 }
 
 fn draw_game_card(ctx: &mut UiCtx<'_, '_>, row: &GameRowView, card: Rect) {
@@ -282,5 +361,14 @@ mod tests {
             status_badge_spec(rows[2].has_anticheat, rows[2].bridged).0,
             "Active"
         );
+    }
+
+    #[test]
+    fn visible_games_window_clamps_scroll_offset() {
+        assert_eq!(visible_games_window(0, 3, 5), (0, 0));
+        assert_eq!(visible_games_window(3, 5, 5), (0, 3));
+        assert_eq!(visible_games_window(10, 0, 5), (0, 5));
+        assert_eq!(visible_games_window(10, 3, 5), (3, 8));
+        assert_eq!(visible_games_window(10, 99, 5), (5, 10));
     }
 }

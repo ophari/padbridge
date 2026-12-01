@@ -15,13 +15,28 @@ fn main() {
         .and_then(Path::parent)
         .unwrap_or(&manifest_dir);
     let ico_path = workspace_root.join("assets").join("padbridge.ico");
+    let manifest_path = workspace_root.join("assets").join("padbridge.manifest");
     println!("cargo:rerun-if-changed={}", ico_path.display());
+    println!("cargo:rerun-if-changed={}", manifest_path.display());
 
-    if !ico_path.is_file() {
+    let mut rc_content = String::new();
+    if ico_path.is_file() {
+        let ico_escaped = ico_path.to_string_lossy().replace('\\', "/");
+        rc_content.push_str(&format!("101 ICON \"{ico_escaped}\"\r\n"));
+    } else {
         println!(
             "cargo:warning=App icon not found at {}; skipping Windows icon resource.",
             ico_path.display()
         );
+    }
+
+    let has_manifest = manifest_path.is_file();
+    if has_manifest {
+        let manifest_escaped = manifest_path.to_string_lossy().replace('\\', "/");
+        rc_content.push_str(&format!("1 24 \"{manifest_escaped}\"\r\n"));
+    }
+
+    if rc_content.is_empty() {
         return;
     }
 
@@ -29,8 +44,6 @@ fn main() {
     let rc_path = out_dir.join("padbridge.rc");
     let res_path = out_dir.join("padbridge.res");
 
-    let ico_escaped = ico_path.to_string_lossy().replace('\\', "/");
-    let rc_content = format!("101 ICON \"{ico_escaped}\"\r\n");
     if let Err(err) = fs::write(&rc_path, rc_content) {
         println!("cargo:warning=Failed to write resource script: {err}");
         return;
@@ -44,10 +57,13 @@ fn main() {
     };
 
     if compiled && res_path.is_file() {
+        if has_manifest && target_env != "gnu" {
+            println!("cargo:rustc-link-arg-bin=padbridge=/MANIFEST:NO");
+        }
         println!("cargo:rustc-link-arg-bin=padbridge={}", res_path.display());
     } else {
         println!(
-            "cargo:warning=Windows resource compiler not available; building without embedded app icon."
+            "cargo:warning=Windows resource compiler not available; building without embedded resources."
         );
     }
 }

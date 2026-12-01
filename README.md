@@ -1,18 +1,24 @@
+<p align="center">
+  <img src="assets/padbridge-logo.png" alt="PadBridge logo" width="84" />
+</p>
+
 # PadBridge
 
 Make your regular USB gamepad show up as an Xbox controller in Windows games — no drivers, no hassle.
 
 ## How to Use
 
-1. **Download** the PadBridge zip and **extract** it anywhere.
+1. **Download** the PadBridge `.zip` from Releases and **extract** the entire folder anywhere (do not run only a standalone `.exe` without the `proxy/` folder).
 2. **Plug in your USB gamepad** and run `padbridge.exe`.
-3. **Open your game** as usual — PadBridge connects your gamepad automatically.
-4. **Play!** If buttons or sticks feel swapped, click **"Stik ngaco? Perbaiki"** in the app.
+3. Open the **Games** tab and **toggle ON** the game you want to play (or click **+ Add Custom .exe**).
+4. **Launch your game and play!** If buttons or sticks feel swapped, click **"Controls off? Fix it"** in the **Controller** tab.
+5. When you're done, **close the game first**, then **close PadBridge** — all bridge files are removed from the game folder automatically. *(Use **Hide to Tray** to minimize PadBridge while playing.)*
 
 ### Important Notes
 
 - **Anti-cheat:** Don't enable it on online games with anti-cheat — you could get banned.
-- **Per-game, not system-wide:** PadBridge works inside each game, not across all of Windows.
+- **Active only while open:** PadBridge stops immediately and removes its files from game folders when you close the app.
+- **Per-game, not system-wide:** PadBridge works inside each enabled game, not across all of Windows.
 - **UWP / Game Pass not supported:** Games from the Microsoft Store / Xbox Game Pass can't use PadBridge.
 
 ---
@@ -23,7 +29,7 @@ DirectInput-to-XInput controller bridge for Windows, built from scratch in Rust 
 
 - **No drivers, no registry, no background service** — extract the zip and run. Delete the folder to remove it.
 - **Per-game proxy DLLs** for `xinput1_4`, `xinput1_3`, and `xinput9_1_0`, in x64 and x86. The game `.exe` is read to pick the matching architecture.
-- **Auto-attach** — detects installed Steam games and attaches the matching proxy DLL on launch. Force-feedback rumble supported.
+- **Safe by default, clean exit** — Auto-Attach is **off by default** (opt-in from the **Games** tab), standalone DLL emulation is disabled, and closing `padbridge.exe` removes all installed proxy files automatically. Force-feedback rumble is supported while `padbridge.exe` is running.
 - **Calibration + click-to-map** — automatic center capture on connect, guided calibration wizard, and profiles that save automatically.
 
 ### Privacy & Zero Telemetry
@@ -93,14 +99,14 @@ pwsh -File scripts/cek-vanilla.ps1          # Or powershell.exe -ExecutionPolicy
 | **NFR-1** Pipeline latency (250 samples, 2 devices) | `p95 < 5 ms` | `p50=4 us`, `p95=4 us`, `max=15 us` | **PASS** |
 | **NFR-2** Idle CPU | `< 2%` (1 core) | `1.561%` (1 core) / `0.098%` (16-core system) | **PASS** |
 | **NFR-3** Idle Working Set RAM | `< 50 MB` | `28.34 MB` | **PASS** |
-| **NFR-4** Binary sizes (unpacked release) | `< 20 MB` | `padbridge.exe` `0.557 MB`, x64 DLL `0.243 MB`, x86 DLL `0.213 MB` | **PASS** |
+| **NFR-4** Binary sizes (unpacked release) | `< 20 MB` | `padbridge.exe` `0.820 MB` (with embedded icon), x64 DLL `0.136 MB`, x86 DLL `0.119 MB` | **PASS** |
 | **NFR-5** Startup to visible window | `< 1000 ms` | `466 ms` | **PASS** |
 
 #### Manual Hardware & Gameplay Acceptance Tests (§10.2)
 
 | ID | Scenario | Status | Notes |
 |---|---|---|---|
-| **T-1** | Generic DirectInput gamepad in a Steam XInput game | **Verified (process + XInput hook)** | Zero-touch Auto-Attach & live `xinput1_4.dll` polling verified on `FIFA 22` (`FIFA22.exe`, 2× `Twin USB Gamepad` active on Slots 1 & 2) |
+| **T-1** | Generic DirectInput gamepad in a Steam XInput game | **Verified (process + XInput hook)** | Live `xinput1_4.dll` polling verified on `FIFA 22` (`FIFA22.exe`, 2× `Twin USB Gamepad` active on Slots 1 & 2); Auto-Attach is now opt-in (off by default) and cleanup runs on exit |
 | **T-2** | Steering wheel / joystick with multi-axis & POV | **Untested (requires manual user test)** | No wheel/joystick hardware attached during build verification |
 | **T-3** | Force-feedback rumble inside a real game | **Untested (requires manual user test)** | Attached `Twin USB Gamepad` units report `ff=false` |
 | **T-4** | Two controllers simultaneously (Player 1 & Player 2) | **Partial (automated)** | 2× `Twin USB Gamepad` tested end-to-end into 2 shared-memory slots; live game co-op pending |

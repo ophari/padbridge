@@ -11,7 +11,8 @@ mod theme;
 use std::path::PathBuf;
 
 use padbridge_ffi::{
-    AppEvent, Canvas, Rect, TrayMenuItem, WindowConfig, WindowHandle, WindowHandler, run_window,
+    AppEvent, Canvas, Rect, TrayMenuItem, VK_DOWN, VK_ESCAPE, VK_UP, WindowConfig, WindowHandle,
+    WindowHandler, acquire_single_instance, focus_existing_window, run_window,
 };
 
 use crate::logger;
@@ -39,6 +40,12 @@ fn resolve_profiles_dir() -> PathBuf {
 }
 
 pub fn run_gui() -> Result<(), String> {
+    let Some(_instance_guard) = acquire_single_instance("Local\\PadBridgeSingleInstanceV1") else {
+        let _ = focus_existing_window();
+        logger::log_info("Another PadBridge instance is already running; focused existing window.");
+        return Ok(());
+    };
+
     let state = AppState::new(resolve_profiles_dir(), logger::default_log_path());
     let app = PadBridgeApp {
         state,
@@ -75,9 +82,33 @@ impl PadBridgeApp {
             .map(|(_, action)| action.clone())
     }
 
+    fn request_exit(&mut self, window: &WindowHandle) {
+        let report = games_actions::cleanup_all_installed_games(&mut self.state, &self.rt);
+        if !report.locked_games.is_empty() {
+            let names = report
+                .locked_games
+                .iter()
+                .map(|n| format!("- {n}"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let msg = format!(
+                "These game(s) are still running, so PadBridge could not remove its files yet:\n\n{names}\n\nClick Cancel to keep PadBridge open while you close the game, or click OK to exit anyway (leftover files will be cleaned next time you open PadBridge)."
+            );
+            if !window.confirm_warning("Game Still Running", &msg) {
+                self.state.status_message =
+                    "Close your running game first so PadBridge can clean up its files."
+                        .to_string();
+                window.invalidate();
+                return;
+            }
+        }
+        self.rt.stop_mapper();
+        window.quit();
+    }
+
     fn shutdown(&mut self) {
         self.rt.stop_mapper();
-        games_actions::cleanup_all_installed_games(&mut self.state, &self.rt);
+        let _ = games_actions::cleanup_all_installed_games(&mut self.state, &self.rt);
     }
 }
 
@@ -123,6 +154,31 @@ impl WindowHandler for PadBridgeApp {
                     actions::handle_action(&mut self.state, &mut self.rt, action, window);
                 }
             }
+            AppEvent::MouseWheel { delta } => {
+                if self.state.tab == state::ScreenTab::Games && delta != 0 {
+                    let step = if delta > 0 { -1 } else { 1 };
+                    games_actions::scroll_games(&mut self.state, step);
+                    window.invalidate();
+                }
+            }
+            AppEvent::KeyDown { vk } => {
+                if vk == VK_ESCAPE && self.state.active_target().is_some() {
+                    actions::handle_action(
+                        &mut self.state,
+                        &mut self.rt,
+                        UiAction::CancelCapture,
+                        window,
+                    );
+                } else if self.state.tab == state::ScreenTab::Games {
+                    if vk == VK_UP {
+                        games_actions::scroll_games(&mut self.state, -1);
+                        window.invalidate();
+                    } else if vk == VK_DOWN {
+                        games_actions::scroll_games(&mut self.state, 1);
+                        window.invalidate();
+                    }
+                }
+            }
             AppEvent::Timer => {
                 if actions::tick_runtime(&mut self.state, &mut self.rt, window) {
                     window.invalidate();
@@ -143,14 +199,12 @@ impl WindowHandler for PadBridgeApp {
                     window.invalidate();
                 }
                 TRAY_CMD_QUIT => {
-                    self.shutdown();
-                    window.quit();
+                    self.request_exit(window);
                 }
                 _ => {}
             },
             AppEvent::CloseRequested => {
-                self.shutdown();
-                window.quit();
+                self.request_exit(window);
             }
         }
     }

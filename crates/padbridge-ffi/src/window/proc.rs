@@ -6,8 +6,9 @@ use crate::raw::{
     DeleteDC, DeleteObject, EndPaint, GWLP_USERDATA, GetClientRect, GetWindowLongPtrW, HDC, HWND,
     InvalidateRect, KillTimer, LPARAM, LRESULT, PAINTSTRUCT, PostQuitMessage, RECT, SRCCOPY,
     SelectObject, SetTimer, SetWindowLongPtrW, UINT, WM_CLOSE, WM_CREATE, WM_DESTROY,
-    WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCCREATE, WM_NCDESTROY, WM_PAINT,
-    WM_RBUTTONUP, WM_SIZE, WM_TIMER, WPARAM, get_x_lparam, get_y_lparam,
+    WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_RBUTTONUP, WM_SIZE, WM_TIMER, WPARAM,
+    get_wheel_delta_wparam, get_x_lparam, get_y_lparam,
 };
 use crate::tray::{WM_TRAY_CALLBACK, add_tray_icon, remove_tray_icon, show_tray_popup};
 use crate::window::{AppEvent, TIMER_ID, WindowHandle, WindowHandler, WindowInner};
@@ -40,6 +41,14 @@ pub(super) unsafe extern "system" fn wnd_proc<H: WindowHandler>(
         WM_SIZE => on_size(hwnd),
         WM_PAINT => on_paint(hwnd, inner_ref),
         WM_LBUTTONDOWN | WM_MOUSEMOVE => on_mouse(msg, lparam, inner_ref, &handle),
+        WM_MOUSEWHEEL => dispatch_event(
+            inner_ref,
+            AppEvent::MouseWheel {
+                delta: get_wheel_delta_wparam(wparam),
+            },
+            &handle,
+        ),
+        WM_KEYDOWN => dispatch_event(inner_ref, AppEvent::KeyDown { vk: wparam as u32 }, &handle),
         WM_TIMER => dispatch_event(inner_ref, AppEvent::Timer, &handle),
         WM_TRAY_CALLBACK => on_tray(hwnd, lparam, inner_ref, &handle),
         WM_CLOSE => dispatch_event(inner_ref, AppEvent::CloseRequested, &handle),

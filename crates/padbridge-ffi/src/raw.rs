@@ -60,12 +60,22 @@ pub const WM_CLOSE: UINT = 0x0010;
 pub const WM_ERASEBKGND: UINT = 0x0014;
 pub const WM_NCCREATE: UINT = 0x0081;
 pub const WM_NCDESTROY: UINT = 0x0082;
+pub const WM_KEYDOWN: UINT = 0x0100;
 pub const WM_TIMER: UINT = 0x0113;
+
+pub const VK_ESCAPE: u32 = 0x1B;
+pub const VK_UP: u32 = 0x26;
+pub const VK_DOWN: u32 = 0x28;
 pub const WM_MOUSEMOVE: UINT = 0x0200;
 pub const WM_LBUTTONDOWN: UINT = 0x0201;
 pub const WM_LBUTTONUP: UINT = 0x0202;
 pub const WM_RBUTTONUP: UINT = 0x0205;
+pub const WM_MOUSEWHEEL: UINT = 0x020A;
 pub const WM_APP: UINT = 0x8000;
+
+pub const fn get_wheel_delta_wparam(wparam: WPARAM) -> i16 {
+    ((wparam >> 16) & 0xFFFF) as i16
+}
 
 pub const GWLP_USERDATA: i32 = -21;
 
@@ -365,6 +375,7 @@ pub struct BROWSEINFOW {
 pub const GMEM_MOVEABLE: UINT = 0x0002;
 pub const CF_UNICODETEXT: UINT = 13;
 pub const ATTACH_PARENT_PROCESS: DWORD = u32::MAX;
+pub const ERROR_ALREADY_EXISTS: DWORD = 183;
 pub const IMAGE_ICON: UINT = 1;
 pub const LR_SHARED: UINT = 0x8000;
 pub const DI_NORMAL: UINT = 0x0003;
@@ -383,6 +394,12 @@ unsafe extern "system" {
     pub fn GetTickCount64() -> u64;
     pub fn GetLocalTime(lpSystemTime: *mut SYSTEMTIME);
     pub fn GetCurrentProcessId() -> DWORD;
+    pub fn GetLastError() -> DWORD;
+    pub fn CreateMutexW(
+        lpMutexAttributes: *const c_void,
+        bInitialOwner: BOOL,
+        lpName: *const u16,
+    ) -> HANDLE;
     pub fn AttachConsole(dwProcessId: DWORD) -> BOOL;
     pub fn CreateFileMappingW(
         hFile: HANDLE,
@@ -455,6 +472,7 @@ unsafe extern "system" {
     #[cfg_attr(target_pointer_width = "32", link_name = "GetWindowLongW")]
     pub fn GetWindowLongPtrW(hWnd: HWND, nIndex: i32) -> isize;
     pub fn SetForegroundWindow(hWnd: HWND) -> BOOL;
+    pub fn FindWindowW(lpClassName: *const u16, lpWindowName: *const u16) -> HWND;
     pub fn LoadCursorW(hInstance: HINSTANCE, lpCursorName: *const u16) -> HCURSOR;
     pub fn LoadIconW(hInstance: HINSTANCE, lpIconName: *const u16) -> HICON;
     pub fn LoadImageW(
