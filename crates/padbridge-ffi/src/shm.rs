@@ -1,12 +1,88 @@
 use std::ffi::c_void;
+use std::time::Duration;
 
 use padbridge_xinput::shm::SharedMemoryLayout;
 
 use crate::raw::{
-    CloseHandle, CreateFileMappingW, FILE_MAP_ALL_ACCESS, GetCurrentProcessId, GetTickCount64,
-    HANDLE, INVALID_HANDLE_VALUE, MapViewOfFile, OpenFileMappingW, PAGE_READWRITE, UnmapViewOfFile,
-    to_wide_null,
+    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CloseHandle, CreateFileMappingW, CreateWaitableTimerExW,
+    FILE_MAP_ALL_ACCESS, GetCurrentProcessId, GetCurrentThread, GetTickCount64, HANDLE, INFINITE,
+    INVALID_HANDLE_VALUE, MapViewOfFile, OpenFileMappingW, PAGE_READWRITE, SetThreadPriority,
+    SetWaitableTimer, THREAD_PRIORITY_HIGHEST, TIMER_ALL_ACCESS, UnmapViewOfFile,
+    WaitForSingleObject, to_wide_null,
 };
+
+/// High-resolution Win32 waitable timer (`CREATE_WAITABLE_TIMER_HIGH_RESOLUTION`) so the mapper
+/// thread sleeps accurately for 1–4 ms instead of Windows' default 15.6 ms timer granularity.
+pub struct HighResSleeper {
+    timer: HANDLE,
+}
+
+impl Default for HighResSleeper {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl HighResSleeper {
+    pub fn new() -> Self {
+        // SAFETY: Standard Win32 waitable timer creation; null handle falls back to `thread::sleep`.
+        let timer = unsafe {
+            CreateWaitableTimerExW(
+                std::ptr::null(),
+                std::ptr::null(),
+                CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                TIMER_ALL_ACCESS,
+            )
+        };
+        Self { timer }
+    }
+
+    pub fn sleep(&self, duration: Duration) {
+        if self.timer.is_null() {
+            std::thread::sleep(duration);
+            return;
+        }
+        let ticks_100ns = (duration.as_nanos() / 100).clamp(1, i64::MAX as u128) as i64;
+        let due_time = -ticks_100ns;
+        // SAFETY: `self.timer` is a valid waitable timer handle and `due_time` is relative 100ns units.
+        let armed = unsafe {
+            SetWaitableTimer(
+                self.timer,
+                &due_time,
+                0,
+                std::ptr::null(),
+                std::ptr::null(),
+                0,
+            ) != 0
+        };
+        if armed {
+            // SAFETY: Waits until the armed timer fires.
+            unsafe {
+                WaitForSingleObject(self.timer, INFINITE);
+            }
+        } else {
+            std::thread::sleep(duration);
+        }
+    }
+}
+
+impl Drop for HighResSleeper {
+    fn drop(&mut self) {
+        if !self.timer.is_null() {
+            // SAFETY: `self.timer` was created by `CreateWaitableTimerExW` and is owned by `self`.
+            unsafe {
+                CloseHandle(self.timer);
+            }
+        }
+    }
+}
+
+/// Raises the calling thread's scheduling priority to `THREAD_PRIORITY_HIGHEST` so fullscreen
+/// games and Windows background throttling do not add input jitter to the mapper polling loop.
+pub fn boost_current_thread_priority() -> bool {
+    // SAFETY: `GetCurrentThread` returns a pseudo-handle valid for `SetThreadPriority`.
+    unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) != 0 }
+}
 
 pub fn tick_count_ms() -> u64 {
     // SAFETY: `GetTickCount64` takes no pointers and always returns monotonic system uptime in ms.
@@ -312,5 +388,19 @@ mod tests {
             FreeLibrary(hmod);
         }
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn high_res_sleeper_achieves_sub_10ms_sleep() {
+        let sleeper = HighResSleeper::new();
+        let t0 = std::time::Instant::now();
+        for _ in 0..5 {
+            sleeper.sleep(Duration::from_millis(2));
+        }
+        let avg_ms = t0.elapsed().as_secs_f64() * 1000.0 / 5.0;
+        assert!(
+            avg_ms < 10.0,
+            "HighResSleeper average 2ms sleep was too slow: {avg_ms:.2}ms"
+        );
     }
 }

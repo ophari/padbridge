@@ -44,7 +44,7 @@ pub struct StickConfig {
 impl Default for StickConfig {
     fn default() -> Self {
         Self {
-            deadzone: 0.10,
+            deadzone: 0.08,
             anti_deadzone: 0.0,
             curve: 1.0,
             invert_x: false,
@@ -95,7 +95,7 @@ impl MappingProfile {
             device_vid: 0,
             device_pid: 0,
             device_guid: String::new(),
-            poll_hz: 250,
+            poll_hz: 500,
             buttons,
             left_x: PhysicalSource::Axis {
                 axis: RawAxisId::X,
@@ -116,13 +116,7 @@ impl MappingProfile {
             left_trigger: PhysicalSource::Button(6),
             right_trigger: PhysicalSource::Button(7),
             dpad_pov: Some(0),
-            left_stick: StickConfig {
-                deadzone: 0.10,
-                anti_deadzone: 0.0,
-                curve: 1.5,
-                invert_x: false,
-                invert_y: false,
-            },
+            left_stick: StickConfig::default(),
             right_stick: StickConfig::default(),
             calibration: DeviceCalibration::default(),
         }
@@ -268,6 +262,51 @@ pub fn apply_stick_axis(raw: i32, cfg: &StickConfig, invert: bool) -> i16 {
     }
 }
 
+/// Applies a 2D radial (circular) deadzone, response curve, and anti-deadzone to a stick pair
+/// so diagonal aiming angles are preserved smoothly without axial snapping.
+pub fn apply_stick_2d(
+    raw_x: i32,
+    raw_y: i32,
+    cfg: &StickConfig,
+    invert_x: bool,
+    invert_y: bool,
+) -> (i16, i16) {
+    let norm = |raw: i32, inv: bool| -> f32 {
+        let clamped = raw.clamp(-32768, 32767);
+        let v = if clamped < 0 {
+            clamped as f32 / 32768.0
+        } else {
+            clamped as f32 / 32767.0
+        };
+        if inv { -v } else { v }
+    };
+
+    let nx = norm(raw_x, invert_x);
+    let ny = norm(raw_y, invert_y);
+    let mag = nx.hypot(ny);
+    let dz = cfg.deadzone.clamp(0.0, 0.50);
+    if mag <= dz || mag == 0.0 {
+        return (0, 0);
+    }
+
+    let eff_mag = mag.min(1.0);
+    let scaled = ((eff_mag - dz) / (1.0 - dz)).clamp(0.0, 1.0);
+    let curved = scaled.powf(cfg.curve.clamp(0.5, 3.0));
+    let ad = cfg.anti_deadzone.clamp(0.0, 0.50);
+    let out_mag = (ad + curved * (1.0 - ad)).clamp(0.0, 1.0);
+    let gain = out_mag / eff_mag;
+
+    let to_i16 = |v: f32| -> i16 {
+        let c = v.clamp(-1.0, 1.0);
+        if c < 0.0 {
+            (c * 32768.0).round().clamp(-32768.0, 0.0) as i16
+        } else {
+            (c * 32767.0).round().clamp(0.0, 32767.0) as i16
+        }
+    };
+    (to_i16(nx * gain), to_i16(ny * gain))
+}
+
 pub fn pov_to_dpad_mask(pov: i32) -> u16 {
     if !(0..36000).contains(&pov) {
         return 0;
@@ -372,26 +411,24 @@ pub fn map_input(raw: &RawInputState, profile: &MappingProfile) -> XboxGamepadSt
     let (rx_raw, rx_src_inv) = read_raw_axis_source(raw, &profile.right_x);
     let (ry_raw, ry_src_inv) = read_raw_axis_source(raw, &profile.right_y);
 
-    out.thumb_lx = apply_stick_axis(
+    let (lx, ly) = apply_stick_2d(
         lx_raw,
-        &profile.left_stick,
-        lx_src_inv ^ profile.left_stick.invert_x,
-    );
-    out.thumb_ly = apply_stick_axis(
         ly_raw,
         &profile.left_stick,
+        lx_src_inv ^ profile.left_stick.invert_x,
         ly_src_inv ^ profile.left_stick.invert_y,
     );
-    out.thumb_rx = apply_stick_axis(
+    let (rx, ry) = apply_stick_2d(
         rx_raw,
-        &profile.right_stick,
-        rx_src_inv ^ profile.right_stick.invert_x,
-    );
-    out.thumb_ry = apply_stick_axis(
         ry_raw,
         &profile.right_stick,
+        rx_src_inv ^ profile.right_stick.invert_x,
         ry_src_inv ^ profile.right_stick.invert_y,
     );
+    out.thumb_lx = lx;
+    out.thumb_ly = ly;
+    out.thumb_rx = rx;
+    out.thumb_ry = ry;
 
     out.left_trigger = read_trigger_source(raw, &profile.left_trigger);
     out.right_trigger = read_trigger_source(raw, &profile.right_trigger);
@@ -572,5 +609,33 @@ mod tests {
         let mapped = map_input(&raw, &profile);
         assert_eq!(mapped.left_trigger, 255);
         assert_eq!(mapped.right_trigger, 255);
+    }
+
+    #[test]
+    fn radial_deadzone_preserves_shallow_diagonal_angles_without_axial_snapping() {
+        let cfg = StickConfig {
+            deadzone: 0.10,
+            anti_deadzone: 0.0,
+            curve: 1.0,
+            invert_x: false,
+            invert_y: false,
+        };
+        // Inside circular deadzone -> (0, 0)
+        assert_eq!(apply_stick_2d(2000, 2000, &cfg, false, false), (0, 0));
+
+        // Shallow diagonal: X=50% (~16384), Y=6% (~1966 < 10% per-axis deadzone).
+        // With old per-axis deadzone Y was snapped to 0; radial deadzone preserves the angle!
+        let (x, y) = apply_stick_2d(16384, 1966, &cfg, false, false);
+        assert!(x > 10_000, "expected strong X output, got {x}");
+        assert!(
+            y > 1_000,
+            "expected preserved non-zero diagonal Y output, got {y}"
+        );
+
+        // Full diagonal corner still reaches full (32767, 32767)
+        assert_eq!(
+            apply_stick_2d(32767, 32767, &cfg, false, false),
+            (32767, 32767)
+        );
     }
 }

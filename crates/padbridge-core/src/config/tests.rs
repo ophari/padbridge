@@ -141,7 +141,7 @@ fn repo_sample_profile_parses_cleanly() {
     let raw = include_str!("../../../../profiles/gamepad-generik.padbridge");
     let parsed = parse_profile_str("profiles/gamepad-generik.padbridge", raw).unwrap();
     assert_eq!(parsed.device_name, "USB Gamepad");
-    assert_eq!(parsed.poll_hz, 250);
+    assert_eq!(parsed.poll_hz, 500);
 }
 
 #[test]

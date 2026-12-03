@@ -12,8 +12,8 @@ use padbridge_ffi::{
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub enum PollRate {
     Hz125,
-    #[default]
     Hz250,
+    #[default]
     Hz500,
     Hz1000,
 }

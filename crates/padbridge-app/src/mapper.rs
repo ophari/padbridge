@@ -8,7 +8,10 @@ use padbridge_core::calibration::DeviceCalibration;
 use padbridge_core::config::{ConfigError, find_matching_profile_with_warnings};
 use padbridge_core::mapping::{MappingProfile, map_input};
 use padbridge_core::state::{DeviceInfo, DeviceStatus, RawInputState};
-use padbridge_ffi::{SharedXInputMemory, current_process_id, tick_count_ms};
+use padbridge_ffi::{
+    HighResSleeper, SharedXInputMemory, boost_current_thread_priority, current_process_id,
+    tick_count_ms,
+};
 use padbridge_input::{DirectInputManager, PollRate};
 use padbridge_xinput::XInputGamepad;
 use padbridge_xinput::shm::{
@@ -550,6 +553,41 @@ fn init_mapper_loop_state(
     }
 }
 
+const IDLE_HOTPLUG_REFRESH_INTERVAL: Duration = Duration::from_secs(3);
+
+fn any_proxy_slot_active(layout: &SharedMemoryLayout, now_ms: u64) -> bool {
+    (0..SHARED_SLOT_COUNT).any(|slot_idx| {
+        let hb = layout.proxy_heartbeat_ms(slot_idx);
+        hb != 0 && now_ms.saturating_sub(hb) <= HEARTBEAT_STALE_MS
+    })
+}
+
+/// Decides whether the mapper thread should invoke DirectInput `EnumDevices`.
+///
+/// While a game is actively polling XInput and all known controllers remain connected, periodic
+/// `EnumDevices` is skipped completely so USB/HID enumeration never stalls active gameplay
+/// (which causes missed taps and over-held shoot/action buttons). Unplugs are detected
+/// immediately by `poll_device()`, which marks the device `Disconnected` and re-enables hotplug
+/// scanning automatically.
+fn should_refresh_devices(
+    force_refresh: bool,
+    any_proxy_active: bool,
+    devices: &[DeviceInfo],
+    since_last_refresh: Duration,
+) -> bool {
+    if force_refresh {
+        return true;
+    }
+    let has_connected = devices.iter().any(|d| d.status == DeviceStatus::Connected);
+    let has_disconnected = devices
+        .iter()
+        .any(|d| d.status == DeviceStatus::Disconnected);
+    if any_proxy_active && has_connected && !has_disconnected {
+        return false;
+    }
+    since_last_refresh >= IDLE_HOTPLUG_REFRESH_INTERVAL
+}
+
 fn step_mapper_iteration(
     mgr: &mut DirectInputManager,
     layout: &SharedMemoryLayout,
@@ -557,17 +595,31 @@ fn step_mapper_iteration(
     shared: &Mutex<SharedMapperState>,
     state: &mut MapperLoopState,
     mut cmds: LoopCommands,
+    sleeper: &HighResSleeper,
 ) {
+    let now_ms = tick_count_ms();
+    let proxy_active = any_proxy_slot_active(layout, now_ms);
     let mut recompute_profiles = cmds.override_profile != state.last_override;
-    if cmds.force_refresh || state.last_refresh.elapsed() >= Duration::from_secs(2) {
-        if let Err(err) = mgr.refresh_devices(None) {
-            logger::log_warn(&format!("Mapper periodic device refresh failed: {err}"));
-        }
-        state.cached_devices = mgr.devices();
-        state.cached_assignments =
-            assign_devices_to_slots(&state.cached_devices, &mut state.slot_guids);
+    if should_refresh_devices(
+        cmds.force_refresh,
+        proxy_active,
+        &state.cached_devices,
+        state.last_refresh.elapsed(),
+    ) {
+        let changed = match mgr.refresh_devices(None) {
+            Ok(summary) => summary.changed(),
+            Err(err) => {
+                logger::log_warn(&format!("Mapper periodic device refresh failed: {err}"));
+                false
+            }
+        };
         state.last_refresh = Instant::now();
-        recompute_profiles = true;
+        if changed || cmds.force_refresh {
+            state.cached_devices = mgr.devices();
+            state.cached_assignments =
+                assign_devices_to_slots(&state.cached_devices, &mut state.slot_guids);
+            recompute_profiles = true;
+        }
     }
     if let Some(cal_req) = cmds.cal_req {
         handle_calibration_request(mgr, cal_req, &mut cmds.override_profile);
@@ -578,8 +630,15 @@ fn step_mapper_iteration(
     }
 
     let batch = poll_and_publish_slots(mgr, layout, state, tick_count_ms());
+    // Sync immediate unplugs detected by `poll_device` without running `EnumDevices`.
+    let latest_devices = mgr.devices();
+    if latest_devices != state.cached_devices {
+        state.cached_devices = latest_devices;
+        state.cached_assignments =
+            assign_devices_to_slots(&state.cached_devices, &mut state.slot_guids);
+    }
     sync_shared_telemetry(shared, cmds.poll_rate, &state.cached_devices, batch);
-    thread::sleep(cmds.poll_rate.interval());
+    sleeper.sleep(cmds.poll_rate.interval());
 }
 
 fn run_mapper_loop(
@@ -590,6 +649,9 @@ fn run_mapper_loop(
     shared: Arc<Mutex<SharedMapperState>>,
     ready_tx: mpsc::Sender<Result<(), String>>,
 ) {
+    let _ = boost_current_thread_priority();
+    let sleeper = HighResSleeper::new();
+
     let shm = match SharedXInputMemory::create_or_open(&shm_name) {
         Ok(mem) => mem,
         Err(err) => {
@@ -616,6 +678,7 @@ fn run_mapper_loop(
             &shared,
             &mut state,
             cmds,
+            &sleeper,
         );
     }
 
@@ -723,5 +786,58 @@ mod tests {
         // NFR-1 target: p95 < 5 ms (5000 us)
         assert!(p95 < 5_000, "NFR-1 p95 latency exceeded 5ms: {p95}us");
         shm.layout().stop_mapper();
+    }
+
+    #[test]
+    fn should_refresh_skips_enum_during_active_gameplay_with_connected_pad() {
+        let connected = DeviceInfo {
+            id: "dinput-1".to_string(),
+            name: "Twin USB".to_string(),
+            vid: 0x0810,
+            pid: 0x0001,
+            guid: "{11111111-2222-3333-4444-555555555555}".to_string(),
+            button_count: 12,
+            axis_count: 4,
+            pov_count: 1,
+            supports_ff: false,
+            status: DeviceStatus::Connected,
+        };
+        let mut disconnected = connected.clone();
+        disconnected.status = DeviceStatus::Disconnected;
+
+        // Active game + connected controller -> NEVER stall with EnumDevices automatically
+        assert!(!should_refresh_devices(
+            false,
+            true,
+            std::slice::from_ref(&connected),
+            Duration::from_secs(60)
+        ));
+        // Explicit Scan Again always runs
+        assert!(should_refresh_devices(
+            true,
+            true,
+            std::slice::from_ref(&connected),
+            Duration::from_millis(0)
+        ));
+        // Unplugged controller during gameplay -> re-enables hotplug scan
+        assert!(should_refresh_devices(
+            false,
+            true,
+            std::slice::from_ref(&disconnected),
+            Duration::from_secs(4)
+        ));
+        // Idle desktop (no active game) -> scans every 3s
+        assert!(should_refresh_devices(
+            false,
+            false,
+            std::slice::from_ref(&connected),
+            Duration::from_secs(3)
+        ));
+        assert!(!should_refresh_devices(
+            false,
+            false,
+            std::slice::from_ref(&connected),
+            Duration::from_secs(1)
+        ));
     }
 }

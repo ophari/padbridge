@@ -376,6 +376,10 @@ pub const GMEM_MOVEABLE: UINT = 0x0002;
 pub const CF_UNICODETEXT: UINT = 13;
 pub const ATTACH_PARENT_PROCESS: DWORD = u32::MAX;
 pub const ERROR_ALREADY_EXISTS: DWORD = 183;
+pub const CREATE_WAITABLE_TIMER_HIGH_RESOLUTION: DWORD = 0x0000_0002;
+pub const TIMER_ALL_ACCESS: DWORD = 0x001F_0003;
+pub const INFINITE: DWORD = 0xFFFF_FFFF;
+pub const THREAD_PRIORITY_HIGHEST: i32 = 2;
 pub const IMAGE_ICON: UINT = 1;
 pub const LR_SHARED: UINT = 0x8000;
 pub const DI_NORMAL: UINT = 0x0003;
@@ -400,6 +404,23 @@ unsafe extern "system" {
         bInitialOwner: BOOL,
         lpName: *const u16,
     ) -> HANDLE;
+    pub fn CreateWaitableTimerExW(
+        lpTimerAttributes: *const c_void,
+        lpTimerName: *const u16,
+        dwFlags: DWORD,
+        dwDesiredAccess: DWORD,
+    ) -> HANDLE;
+    pub fn SetWaitableTimer(
+        hTimer: HANDLE,
+        lpDueTime: *const i64,
+        lPeriod: LONG,
+        pfnCompletionRoutine: *const c_void,
+        lpArgToCompletionRoutine: *const c_void,
+        fResume: BOOL,
+    ) -> BOOL;
+    pub fn WaitForSingleObject(hHandle: HANDLE, dwMilliseconds: DWORD) -> DWORD;
+    pub fn GetCurrentThread() -> HANDLE;
+    pub fn SetThreadPriority(hThread: HANDLE, nPriority: i32) -> BOOL;
     pub fn AttachConsole(dwProcessId: DWORD) -> BOOL;
     pub fn CreateFileMappingW(
         hFile: HANDLE,

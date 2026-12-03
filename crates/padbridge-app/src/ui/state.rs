@@ -313,7 +313,7 @@ impl AppState {
         Self {
             tab: ScreenTab::from_env().unwrap_or(ScreenTab::Devices),
             dinput_available: is_dinput8_available(),
-            poll_rate: PollRate::Hz250,
+            poll_rate: PollRate::Hz500,
             mapper_running: false,
             telemetry: MapperTelemetry::default(),
             devices: Vec::new(),

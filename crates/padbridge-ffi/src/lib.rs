@@ -19,7 +19,10 @@ pub use dinput::{
     RawJoyState2, is_dinput8_available, scale_rumble_to_gain,
 };
 pub use raw::{VK_DOWN, VK_ESCAPE, VK_UP};
-pub use shm::{SharedXInputMemory, current_process_id, tick_count_ms};
+pub use shm::{
+    HighResSleeper, SharedXInputMemory, boost_current_thread_priority, current_process_id,
+    tick_count_ms,
+};
 pub use window::{
     AppEvent, SingleInstanceGuard, TrayMenuItem, WindowConfig, WindowHandle, WindowHandler,
     acquire_single_instance, focus_existing_window, run_window,
