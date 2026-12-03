@@ -71,7 +71,7 @@ pub fn draw(ctx: &mut UiCtx<'_, '_>, state: &AppState) {
         y,
         cw - 320,
         "Games",
-        "Enable a game below to play. All files are removed when you close PadBridge.",
+        "Games connect automatically when launched. All files are removed when you close PadBridge.",
     );
 
     let aa_card = Rect::new(x + cw - 308, y, 308, 50);

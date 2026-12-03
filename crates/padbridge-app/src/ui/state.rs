@@ -326,7 +326,7 @@ impl AppState {
             mapping_page: 0,
             capture: None,
             wizard: None,
-            auto_attach: false,
+            auto_attach: true,
             show_games_alert: true,
             discovered_games: Vec::new(),
             installed_games: Vec::new(),
@@ -368,5 +368,8 @@ mod tests {
         assert_eq!(ScreenTab::parse_env_tab("calibrate"), None);
         assert_eq!(ScreenTab::parse_env_tab("mapping"), None);
         assert_eq!(ScreenTab::parse_env_tab("diagnostics"), None);
+
+        let state = AppState::new("profiles".into(), "padbridge.log".into());
+        assert!(state.auto_attach);
     }
 }

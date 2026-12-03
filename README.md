@@ -10,8 +10,8 @@ Make your regular USB gamepad show up as an Xbox controller in Windows games —
 
 1. **Download** the PadBridge `.zip` from Releases and **extract** the entire folder anywhere (do not run only a standalone `.exe` without the `proxy/` folder).
 2. **Plug in your USB gamepad** and run `padbridge.exe`.
-3. Open the **Games** tab and **toggle ON** the game you want to play (or click **+ Add Custom .exe**).
-4. **Launch your game and play!** If buttons or sticks feel swapped, click **"Controls off? Fix it"** in the **Controller** tab.
+3. **Launch your game** — PadBridge detects and connects non-anti-cheat games automatically (or toggle any game manually in the **Games** tab / click **+ Add Custom .exe**).
+4. **Play!** If buttons or sticks feel swapped, click **"Controls off? Fix it"** in the **Controller** tab.
 5. When you're done, **close the game first**, then **close PadBridge** — all bridge files are removed from the game folder automatically. *(Use **Hide to Tray** to minimize PadBridge while playing.)*
 
 ### Important Notes
@@ -29,7 +29,7 @@ DirectInput-to-XInput controller bridge for Windows, built from scratch in Rust 
 
 - **No drivers, no registry, no background service** — extract the zip and run. Delete the folder to remove it.
 - **Per-game proxy DLLs** for `xinput1_4`, `xinput1_3`, and `xinput9_1_0`, in x64 and x86. The game `.exe` is read to pick the matching architecture.
-- **Safe by default, clean exit** — Auto-Attach is **off by default** (opt-in from the **Games** tab), standalone DLL emulation is disabled, and closing `padbridge.exe` removes all installed proxy files automatically. Force-feedback rumble is supported while `padbridge.exe` is running.
+- **Auto-attach + clean exit** — Auto-Attach is **on by default** for detected non-anti-cheat games (desktop/AppData apps and anti-cheat titles are excluded), standalone DLL emulation is disabled, and closing `padbridge.exe` removes all installed proxy files automatically. Force-feedback rumble is supported while `padbridge.exe` is running.
 - **Calibration + click-to-map** — automatic center capture on connect, guided calibration wizard, and profiles that save automatically.
 
 ### Privacy & Zero Telemetry
